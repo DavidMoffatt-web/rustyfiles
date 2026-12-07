@@ -2997,4 +2997,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Mono", "Mono"),
     ("Etiketler (ad, sanatçı, kapak)", "Tags (title, artist, cover)"),
     ("Koru", "Keep"),
+    ("Yan ada boyutu", "Side islands size"),
+    ("Sol ve sağ adaların boyutunu Dock'tan bağımsız olarak ayarlayın.", "Adjust the left and right islands' size independently from the Dock."),
+    ("Dock ile aynı", "Same as Dock"),
 ];
