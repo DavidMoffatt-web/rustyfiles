@@ -126,7 +126,35 @@ pub fn open(path: &Path) -> anyhow::Result<()> {
         }
         return open_with(path);
     }
-    exec(path, None, None)
+    match exec(path, None, None) {
+        // The type has a command, but its program is gone (an uninstalled program left its entry behind): Windows answers "no
+        // application" and File Explorer shows the chooser, so does rustyfiles now (issue 1520: `.inp` still pointed at a removed
+        // MobaRTE.exe, and a double click did nothing at all).
+        Err(e) if app_missing(&e) => {
+            log::info!("open {}: its program is gone ({e:#}); showing Open with", path.display());
+            if UI_THREAD.with(|c| c.get()) {
+                let p = path.to_path_buf();
+                std::thread::spawn(move || {
+                    if let Err(e) = open_with(&p) {
+                        log::warn!("open with: {e:#}");
+                    }
+                });
+                return Ok(());
+            }
+            open_with(path)
+        }
+        r => r,
+    }
+}
+
+/// Whether an open failed because the program the file's type names cannot be found or the type has no program: `CO_E_APPNOTFOUND`
+/// (0x800401F5, the error of issue 1520) and `ERROR_NO_ASSOCIATION` (0x80070483).
+fn app_missing(e: &anyhow::Error) -> bool {
+    e.chain().filter_map(|c| c.downcast_ref::<windows::core::Error>()).any(|w| is_app_missing(w.code().0 as u32))
+}
+
+fn is_app_missing(hr: u32) -> bool {
+    matches!(hr, 0x8004_01F5 | 0x8007_0483)
 }
 
 /// Whether `path` is a file of a type Windows knows nothing about: no program name, no command line and no delegate for "open"
@@ -504,6 +532,17 @@ pub fn open_with_dialog(owner: windows::Win32::Foundation::HWND, path: &Path) ->
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// Issue 1520: "no application" from a type whose program is gone leads to the chooser; other failures stay errors.
+    #[test]
+    fn a_missing_program_is_told_from_other_open_failures() {
+        assert!(super::is_app_missing(0x8004_01F5));
+        assert!(super::is_app_missing(0x8007_0483));
+        assert!(!super::is_app_missing(0x8007_0002), "the file itself missing is an error, not a missing program");
+        assert!(!super::is_app_missing(0x8007_0005));
+        let e = anyhow::Error::new(windows::core::Error::from_hresult(windows::core::HRESULT(0x8004_01F5u32 as i32))).context("open");
+        assert!(super::app_missing(&e));
+    }
 
     /// Issue 1147: a type nothing opens is told from one a program (a Store app too) opens, without Windows' fallback.
     #[test]
