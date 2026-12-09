@@ -54,6 +54,21 @@ enum SelfTest {
             check(false, "directory loading regression fixture opens: \(error)")
         }
 
+        let permissionList = FileListController()
+        let permissionHost = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        permissionList.card.frame = permissionHost.bounds
+        permissionHost.addSubview(permissionList.card)
+        permissionList.show(error: "Test permission error", at: a, needsAccess: true)
+        permissionList.card.needsLayout = true
+        permissionList.card.layoutSubtreeIfNeeded()
+        let privacyButton = permissionList.card.subviews.compactMap { $0 as? ClosureButton }
+            .first { $0.title == String(localized: "Open Privacy Settings") }
+        let buttonHit = privacyButton.map { button in
+            let center = NSPoint(x: button.frame.midX, y: button.frame.midY)
+            return permissionList.card.hitTest(permissionHost.convert(center, from: permissionList.card)) === button
+        }
+        check(buttonHit == true, "the privacy settings button receives hits above the file view")
+
         check(AppSettings.normalizedPackageExtension(" .APP ") == "app" && AppSettings.normalizedPackageExtension("xcodeproj") == "xcodeproj",
               "package extension entries normalize case and accept an optional leading dot")
         check([" ", ".", "..app", "bad/path", "app, bundle"].allSatisfy { AppSettings.normalizedPackageExtension($0) == nil },
