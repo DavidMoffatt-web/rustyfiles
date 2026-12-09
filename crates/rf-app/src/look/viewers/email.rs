@@ -107,7 +107,8 @@ impl Viewer for EmailViewer {
         match std::fs::File::open(&f.path).and_then(|file| file.take(READ_MAX).read_to_end(&mut buf)) {
             Ok(_) => match parse(&buf) {
                 Some(m) => {
-                    if crate::rtl::has_rtl(&m.body) {
+                    // (up to 2 MB, as the Markdown view reads: converting and parsing a 32 MB text here would hold the window)
+                    if m.body.len() <= 2 << 20 && crate::rtl::has_rtl(&m.body) {
                         self.body = Some(cx.new(|cx| TextViewState::markdown(&plain_as_markdown(&m.body), cx)));
                     }
                     self.mail = Some(m);
