@@ -749,7 +749,7 @@ fn position_hidden(hwnd: HWND, rect: RECT) {
 fn attach_and_position(hwnd: HWND, owner: isize, rect: RECT) {
     use windows::Win32::UI::WindowsAndMessaging::{
         GW_HWNDPREV, GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindow, GetWindowLongPtrW, GetWindowRect,
-        HWND_TOP, HWND_TOPMOST, IsWindowVisible, SetWindowLongPtrW, WS_EX_TOPMOST,
+        HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible, SetWindowLongPtrW, WS_EX_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
     };
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
@@ -768,6 +768,7 @@ fn attach_and_position(hwnd: HWND, owner: isize, rect: RECT) {
             SHOWN_OWNER.store(owner, Ordering::SeqCst);
         }
         let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS;
+        let mut to_top = false;
         let insert_after = if already_owned && IsWindowVisible(hwnd).as_bool() {
             flags |= SWP_NOZORDER;
             None
@@ -783,10 +784,24 @@ fn attach_and_position(hwnd: HWND, owner: isize, rect: RECT) {
                 // Behind a topmost window would promote a non-topmost host to topmost; a topmost
                 // window above an ordinary owner means the owner is already the top ordinary window.
                 Some(p) if owner_topmost || (GetWindowLongPtrW(p, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0) => Some(p),
-                _ => Some(if owner_topmost { HWND_TOPMOST } else { HWND_TOP }),
+                Some(_) | None if owner_topmost => Some(HWND_TOPMOST),
+                // The owner is the top ordinary window. HWND_TOP is not enough when DirectLook does not have the focus
+                // (opened without it, the keyboard still in the list): Windows keeps the host under the active window, so
+                // under its owner, and a video played behind DirectLook's window, black, until the window was clicked.
+                // Topmost and back puts it at the top of the ordinary windows the way `raise_without_focus` raises the owner.
+                _ => {
+                    flags |= SWP_NOZORDER;
+                    to_top = true;
+                    None
+                }
             }
         };
         let _ = SetWindowPos(hwnd, insert_after, rect.left, rect.top, w, h, flags);
+        if to_top {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        }
     }
     PLACED.with(|p| p.set(Some((hwnd, rect))));
     apply_holes(hwnd, rect);
