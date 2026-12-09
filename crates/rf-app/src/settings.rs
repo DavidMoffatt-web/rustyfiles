@@ -595,6 +595,9 @@ pub struct MenuPrefs {
     /// A right click opens Windows' classic menu (the one Shift+right-click gives) instead of ours: for those who set Windows 11 to
     /// the classic menu everywhere (Discord, 2026-11-29).
     pub always_classic: bool,
+    /// Shift+right-click opens Windows' classic menu, as it did until issue 833 (off: rustyfiles' menu with every command, which the
+    /// settings and tips had promised).
+    pub shift_classic: bool,
     /// A right click on Home's recent items opens rustyfiles' own menu, as on any file, instead of Windows' (issue 594).
     pub home_recent_own_menu: bool,
     /// An item's menu is built in the background once the pointer rests on it, so that a right click on it opens at once (the
@@ -632,6 +635,7 @@ impl Default for MenuPrefs {
             program_commands: ProgramCommands::Both,
             hidden_commands: Vec::new(),
             always_classic: false,
+            shift_classic: false,
             home_recent_own_menu: false,
             prepare_on_hover: false,
             open: true,

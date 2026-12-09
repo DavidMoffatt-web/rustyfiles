@@ -139,8 +139,10 @@ impl FolderView {
             use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
             GetKeyState(VK_SHIFT.0 as i32) < 0
         };
-        if shift || cx.global::<crate::settings::Settings>().menu.always_classic {
-            // power users: the full classic Explorer menu (extended verbs); or always, by the setting
+        // Shift held: our menu with every command (issue 833: the settings promised that, and Shift opened Windows' classic menu
+        // instead), or the classic menu by Settings › Menu › "Shift+right-click opens Windows' classic menu"; always, by the other setting
+        let menu_set = &cx.global::<crate::settings::Settings>().menu;
+        if (shift && menu_set.shift_classic) || menu_set.always_classic {
             self.show_native_menu(background, window, cx);
             return;
         }
@@ -457,7 +459,7 @@ impl FolderView {
                     .side_keys("Ctrl+Alt+C"),
             );
         }
-        // The commands seldom needed come with Shift held (Shift+F10: Shift+right click opens the classic menu, above), as Explorer's extended commands do, or always
+        // The commands seldom needed come with Shift held (Shift+right-click, Shift+F10), as Explorer's extended commands do, or always
         // with Settings › General › "Always show every command" (the full menus are long).
         let full = shift_down() || cx.global::<crate::settings::Settings>().menu_show_all;
         if full && !in_archive {
