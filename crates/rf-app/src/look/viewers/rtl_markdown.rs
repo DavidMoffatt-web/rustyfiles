@@ -7,13 +7,14 @@
 //! Hebrew list item came out as an empty row and a stray letter. The toolkit's Markdown view takes plugins for whole blocks, so
 //! a paragraph, heading or list whose first strong letter is right-to-left (Unicode's rule for a paragraph, as in the text
 //! viewer) becomes a block of ours: its text is cut into rows here, in reading order, and each row is laid out between RLE and
-//! PDF and drawn against the right edge. Everything else stays with the toolkit.
+//! PDF and drawn against the right edge. So does a table whose text reads right to left (its columns from the right, each cell
+//! such a paragraph). Everything else stays with the toolkit.
 //!
 //! Selecting: the toolkit takes a plugin's block whole (once a drag crosses it, and with Ctrl+A). So each paragraph of ours
 //! takes part in the window's text selection on its own (a public toolkit API: `TextSelectionHandle`), and works out which
 //! letters a drag covers from where it drew them: a drag inside our text, or from one of our paragraphs to another, selects
 //! letter by letter, and a double click takes a word, a triple click the paragraph. A drag that starts or ends in a block the
-//! toolkit draws (an English paragraph, a table, a code block) leaves ours to the toolkit, which takes them whole. Copying
+//! toolkit draws (an English paragraph, a code block) leaves ours to the toolkit, which takes them whole. Copying
 //! gives the plain text, without the invisible direction marks.
 
 use std::cell::{Cell, RefCell};
@@ -133,6 +134,8 @@ pub(crate) enum Block {
     /// `first`: nothing stands above it, so it takes no gap above.
     Heading { level: u8, text: Arc<Rich>, first: bool },
     List(List),
+    /// A table whose text reads right to left: its rows of cells, the header first.
+    Table(Vec<Vec<Arc<Rich>>>),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -219,6 +222,7 @@ impl Block {
         match self {
             Block::Para(r) | Block::Heading { text: r, .. } => Arc::make_mut(r).at += by,
             Block::List(l) => l.items.iter_mut().flat_map(|i| &mut i.blocks).for_each(|b| b.shift(by)),
+            Block::Table(rows) => rows.iter_mut().flatten().for_each(|c| Arc::make_mut(c).at += by),
         }
     }
 
@@ -229,6 +233,11 @@ impl Block {
                 out.push('\n');
             }
             Block::List(l) => l.items.iter().flat_map(|i| &i.blocks).for_each(|b| b.plain_into(out)),
+            // (a row a line, its cells between tabs, as a table is pasted into a spreadsheet)
+            Block::Table(rows) => rows.iter().for_each(|row| {
+                out.push_str(&row.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\t"));
+                out.push('\n');
+            }),
         }
     }
 }
@@ -241,6 +250,27 @@ pub(crate) fn block_of(node: &md::Node, source_before: &str) -> Option<Block> {
             .filter(Rich::is_rtl)
             .map(|r| Block::Heading { level: h.depth, text: Arc::new(r), first: source_before.trim().is_empty() }),
         md::Node::List(l) => List::of(l, 0).filter(List::is_rtl).map(Block::List),
+        md::Node::Table(t) => {
+            let rows: Vec<Vec<Arc<Rich>>> = t
+                .children
+                .iter()
+                .filter_map(|row| match row {
+                    md::Node::TableRow(r) => Some(
+                        r.children
+                            .iter()
+                            .filter_map(|cell| match cell {
+                                md::Node::TableCell(c) => Some(Arc::new(Rich::of_at(&c.children, c.position.as_ref().map_or(0, |p| p.start.offset)))),
+                                _ => None,
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+                .collect();
+            // (a table reads right to left as its text does: the first letter with a direction, cell by cell)
+            let text: String = rows.iter().flatten().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" ");
+            crate::rtl::first_strong_is_rtl(&text).then_some(Block::Table(rows))
+        }
         _ => None,
     }
 }
@@ -281,7 +311,7 @@ impl Colors {
 
 fn render(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(block) = node.data::<Block>() else { return div().into_any_element() };
-    render_block(block, Colors::of(window, cx), px(0.), window)
+    render_block(block, Colors::of(window, cx), px(0.), window, cx)
 }
 
 /// Plain text (a text file in the file manager's preview pane), each line in its own direction: a line whose first strong
@@ -313,7 +343,7 @@ pub(crate) fn plain_text(text: &SharedString, window: &Window, cx: &App) -> AnyE
 }
 
 /// `up`: the gap above the block that is ours to take a selection's end (see [`RtlText::reach`]).
-fn render_block(block: &Block, colors: Colors, up: Pixels, window: &mut Window) -> AnyElement {
+fn render_block(block: &Block, colors: Colors, up: Pixels, window: &mut Window, cx: &App) -> AnyElement {
     let body = window.text_style().font_size.to_pixels(window.rem_size());
     // (the gap the toolkit leaves below a block)
     let below = rems(0.75).to_pixels(window.rem_size());
@@ -364,8 +394,51 @@ fn render_block(block: &Block, colors: Colors, up: Pixels, window: &mut Window) 
                                 .flex()
                                 .flex_col()
                                 .when(item.checked == Some(true), |d| d.text_color(colors.muted))
-                                .children(item.blocks.iter().map(|b| render_block(b, colors, if ix > 0 { body * 0.25 } else { px(0.) }, window))),
+                                .children(item.blocks.iter().map(|b| render_block(b, colors, if ix > 0 { body * 0.25 } else { px(0.) }, window, cx))),
                         )
+                }))
+                .into_any_element()
+        }
+        Block::Table(rows) => {
+            // as the toolkit draws a table (its frame, header row, cell padding and smaller text), with the columns from the right.
+            // A column's width follows its longest text, as the toolkit measures them; a long text wraps in its cell.
+            let tokens = &base::Theme::global(cx).tokens.colors;
+            let (border, head, surface) = (tokens.border, tokens.accent, tokens.surface);
+            let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+            let weight: Vec<f32> = (0..columns)
+                .map(|c| rows.iter().filter_map(|r| r.get(c)).map(|cell| cell.text.chars().count().min(60)).max().unwrap_or(0) as f32 + 4.)
+                .collect();
+            let (pad_x, pad_y) = (rems(0.75).to_pixels(window.rem_size()), px(7.));
+            let count = rows.len();
+            div()
+                .w_full()
+                .text_size(body * (14. / 15.))
+                .bg(surface)
+                .border_1()
+                .border_color(border)
+                .rounded(px(6.))
+                .overflow_hidden()
+                .children(rows.iter().enumerate().map(|(r, row)| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row_reverse()
+                        .when(r + 1 < count, |d| d.border_b_1())
+                        .border_color(border)
+                        .when(r == 0, |d| d.bg(head))
+                        .children((0..columns).map(|c| {
+                            let cell = row.get(c).cloned().unwrap_or_default();
+                            div()
+                                .flex_basis(px(0.))
+                                .flex_grow(weight[c])
+                                .min_w_0()
+                                .px(pad_x)
+                                .py(pad_y)
+                                // (a divider at the column's left, the side the next column stands)
+                                .when(c + 1 < columns, |d| d.border_l_1())
+                                .border_color(border)
+                                .child(RtlText::new(cell, colors).reach(pad_y, pad_y).sides(pad_x))
+                        }))
                 }))
                 .into_any_element()
         }
@@ -639,11 +712,18 @@ struct RtlText {
     /// How far above and below its text the paragraph takes a selection's end: over the gaps around it, which belong to the
     /// toolkit's view and would leave the paragraph to it (to be selected whole).
     reach: (Pixels, Pixels),
+    /// And how far beside it (a table cell's padding).
+    sides: Pixels,
 }
 
 impl RtlText {
     fn new(rich: Arc<Rich>, colors: Colors) -> Self {
-        Self { rich, colors, laid: Rc::default(), shaping: None, hitbox: None, pick: None, reach: (px(0.), px(0.)) }
+        Self { rich, colors, laid: Rc::default(), shaping: None, hitbox: None, pick: None, reach: (px(0.), px(0.)), sides: px(0.) }
+    }
+
+    fn sides(mut self, sides: Pixels) -> Self {
+        self.sides = sides;
+        self
     }
 
     fn reach(mut self, up: Pixels, down: Pixels) -> Self {
@@ -772,7 +852,10 @@ impl Element for RtlText {
             let l = lay_out(&self.rich, base, self.colors, *font_size, *line_height, Some(bounds.size.width), window);
             *self.laid.borrow_mut() = l;
         }
-        let area = Bounds::from_corners(point(bounds.left(), bounds.top() - self.reach.0), point(bounds.right(), bounds.bottom() + self.reach.1));
+        let area = Bounds::from_corners(
+            point(bounds.left() - self.sides, bounds.top() - self.reach.0),
+            point(bounds.right() + self.sides, bounds.bottom() + self.reach.1),
+        );
         let hitbox = window.insert_hitbox(area, HitboxBehavior::Normal);
         if let Some(pick) = &self.pick {
             // where the letters stand, row by row: a press there starts a selection, one beside them does not
@@ -937,7 +1020,7 @@ mod tests {
     fn rich(b: &Block) -> &Rich {
         match b {
             Block::Para(r) | Block::Heading { text: r, .. } => r,
-            Block::List(_) => panic!("a list"),
+            Block::List(_) | Block::Table(_) => panic!("not a paragraph"),
         }
     }
 
@@ -1076,5 +1159,17 @@ mod tests {
         assert_eq!(&text[unit_at(text, 2, 2)], "שלום");
         assert_eq!(&text[unit_at(text, 9, 2)], "עולם");
         assert_eq!(unit_at(text, 2, 3), 0..text.len());
+    }
+
+    #[test]
+    fn a_table_whose_text_reads_right_to_left_is_ours_and_copies_row_by_row() {
+        let cell = |t: &str| md::Node::TableCell(md::TableCell { children: vec![text(t)], position: None });
+        let row = |cells: Vec<md::Node>| md::Node::TableRow(md::TableRow { children: cells, position: None });
+        let table = |rows: Vec<md::Node>| md::Node::Table(md::Table { children: rows, position: None, align: vec![] });
+        let he = table(vec![row(vec![cell("רכיב"), cell("דגם")]), row(vec![cell("CPU"), cell("Intel")])]);
+        let Some(b @ Block::Table(_)) = block_of(&he, "") else { panic!("not ours") };
+        assert_eq!(b.plain(), "רכיב\tדגם\nCPU\tIntel");
+        let en = table(vec![row(vec![cell("Part"), cell("רכיב")])]);
+        assert!(block_of(&en, "").is_none(), "a table that starts in English stays the toolkit's");
     }
 }
