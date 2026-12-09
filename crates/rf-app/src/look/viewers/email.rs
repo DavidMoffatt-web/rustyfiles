@@ -116,10 +116,7 @@ impl Viewer for EmailViewer {
             },
             Err(e) => self.error = Some(e.to_string()),
         }
-        let mut p = Prepared::new((860.0, 760.0), super::file_name(&f.path));
-        // (a press and drag here selects text: see the Markdown view)
-        p.drag_by_body = false;
-        p
+        Prepared::new((860.0, 760.0), super::file_name(&f.path))
     }
     fn render(&mut self, window: &mut Window, _cx: &mut App) -> AnyElement {
         let p = crate::theme::Palette::for_window(window);

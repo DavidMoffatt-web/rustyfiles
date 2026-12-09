@@ -67,10 +67,7 @@ impl Viewer for TextViewer {
         let name = super::file_name(&f.path);
         let path = f.path.clone();
         self.view = Some(cx.new(|cx| TextView::new(&path, cx)));
-        let mut p = Prepared::new((900.0, 700.0), name);
-        // (a press and drag here selects text: see the Markdown view)
-        p.drag_by_body = false;
-        p
+        Prepared::new((900.0, 700.0), name)
     }
     fn render(&mut self, _window: &mut Window, _cx: &mut App) -> AnyElement {
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
