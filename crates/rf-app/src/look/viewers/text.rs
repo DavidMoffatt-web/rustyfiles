@@ -16,6 +16,7 @@ use rf_core::textload::TextFile;
 
 use crate::look::viewer::{Prepared, Probe, Viewer, looks_like_text};
 use crate::look::config::LookSettings;
+use super::text_select::{self, Pos, Selection};
 
 /// Bilinen metin uzantıları; bunların dışında içerik metne benziyorsa da açılır.
 pub const EXTENSIONS: &[&str] = &[
@@ -33,6 +34,8 @@ const SNIFF_MAX: u64 = 64 << 20;
 const HIGHLIGHT_MAX: u64 = 2 << 20;
 /// Bir satırdan en çok bu kadar karakter çizilir.
 const LINE_MAX_CHARS: usize = 20_000;
+/// The most Ctrl+C puts on the clipboard (bytes): Windows keeps it there twice as long again, in UTF-16.
+const COPY_MAX: usize = 128 << 20;
 
 #[derive(Default)]
 pub struct TextViewer {
@@ -70,6 +73,18 @@ impl Viewer for TextViewer {
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
     }
     fn on_key(&mut self, key: &str, mods: &Modifiers, _window: &mut Window, cx: &mut App) -> bool {
+        // Ctrl+A selects the whole file, Ctrl+C copies what is selected
+        if mods.control && !mods.alt && !mods.shift && !mods.platform {
+            let Some(v) = &self.view else { return false };
+            return match key {
+                "a" => {
+                    v.update(cx, |v, cx| v.select_all(cx));
+                    true
+                }
+                "c" => v.update(cx, |v, cx| v.copy(cx)),
+                _ => false,
+            };
+        }
         if !mods.alt || mods.control || mods.shift {
             return false;
         }
@@ -103,6 +118,11 @@ pub struct TextView {
     /// Longest line drawn so far (characters) and the view's width: the horizontal range.
     cols: std::rc::Rc<std::cell::Cell<usize>>,
     view_w: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The selected text, and whether the left button is still held after the press that started it.
+    sel: Option<Selection>,
+    dragging: bool,
+    /// The copy being read from the file.
+    copying: Option<Task<()>>,
 }
 
 fn syntax_highlight(path: &Path, text: &str, dark: bool) -> Option<Spans> {
@@ -142,7 +162,7 @@ fn syntax_highlight(path: &Path, text: &str, dark: bool) -> Option<Spans> {
 impl TextView {
     fn new(path: &Path, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Top, px(400.));
-        let mut v = Self { file: None, error: None, list, spans: Default::default(), _tasks: Vec::new(), hoff: 0., cols: Default::default(), view_w: Default::default() };
+        let mut v = Self { file: None, error: None, list, spans: Default::default(), _tasks: Vec::new(), hoff: 0., cols: Default::default(), view_w: Default::default(), sel: None, dragging: false, copying: None };
         match TextFile::open(path) {
             Ok(f) => {
                 let f = Arc::new(f);
@@ -229,6 +249,76 @@ impl TextView {
         self.list.remeasure();
         cx.notify();
     }
+
+    /// A left press at `pos` of a line drawn as `drawn`: one click starts a selection (Shift extends the one there is), two take
+    /// the word, three the line.
+    fn press(&mut self, pos: Pos, drawn: &str, clicks: usize, shift: bool, cx: &mut Context<Self>) {
+        let line = |a: usize, b: usize| Selection { anchor: Pos { line: pos.line, off: a }, cursor: Pos { line: pos.line, off: b } };
+        self.sel = Some(match (clicks, self.sel) {
+            (1, Some(s)) if shift => Selection { anchor: s.anchor, cursor: pos },
+            (2, _) => {
+                let w = text_select::word_at(drawn, pos.off);
+                line(w.start, w.end)
+            }
+            (n, _) if n >= 3 => line(0, text_select::END),
+            _ => Selection::at(pos),
+        });
+        self.dragging = clicks == 1;
+        cx.notify();
+    }
+
+    /// The pointer is over `pos` of a line: a drag moves the selection's end there.
+    fn drag_to(&mut self, pos: Pos, held: bool, cx: &mut Context<Self>) {
+        if !self.dragging {
+            return;
+        }
+        // (the button was let go outside the window)
+        if !held {
+            self.dragging = false;
+            return;
+        }
+        if let Some(s) = &mut self.sel
+            && s.cursor != pos
+        {
+            s.cursor = pos;
+            cx.notify();
+        }
+    }
+
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.sel = Some(Selection::all());
+        cx.notify();
+    }
+
+    /// Puts the selected text on the clipboard; false when nothing is selected. The text is read from the file on a background
+    /// thread: a selection can be the whole of a large log.
+    fn copy(&mut self, cx: &mut Context<Self>) -> bool {
+        let (Some(file), Some(sel)) = (self.file.clone(), self.sel) else { return false };
+        if sel.is_empty() {
+            return false;
+        }
+        let ex = cx.background_executor().clone();
+        let task = cx.background_spawn(async move {
+            // the lines of a file still being indexed are not known yet, and Ctrl+A takes them too
+            while sel.ordered().1.line == text_select::END && !file.is_indexed() {
+                ex.timer(Duration::from_millis(20)).await;
+            }
+            text_select::copy_text(|i| file.line(i), &sel, COPY_MAX)
+        });
+        self.copying = Some(cx.spawn(async move |_, cx| match task.await {
+            Some(text) => {
+                let _ = cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+            }
+            None => log::warn!("look: the selection is over {} MB: not copied", COPY_MAX >> 20),
+        }));
+        true
+    }
+}
+
+/// The drawn offset under `at` in a line's text: past its end is [`text_select::END`].
+fn offset_at(layout: &TextLayout, at: Point<Pixels>, len: usize) -> usize {
+    let i = layout.index_for_position(at).unwrap_or_else(|i| i);
+    if i >= len { text_select::END } else { i }
 }
 
 /// The web links of a line, as byte ranges (discussion 1195: links in a text file can be clicked). Only `http://`, `https://` and
@@ -315,6 +405,7 @@ impl Render for TextView {
         let hoff = self.hoff;
         let cols = self.cols.clone();
         let vw = self.view_w.clone();
+        let (this, sel, sel_bg) = (cx.entity().downgrade(), self.sel, p.selection);
         div()
             .size_full()
             .relative()
@@ -360,11 +451,16 @@ impl Render for TextView {
                     let underline = UnderlineStyle { thickness: px(1.), color: Some(link_c), wavy: false };
                     highlights.extend(found.iter().map(|r| (r.clone(), HighlightStyle { color: Some(link_c), underline: Some(underline), ..Default::default() })));
                     highlights.sort_by_key(|(r, _)| r.start);
+                    if let Some(r) = sel.and_then(|s| s.on_line(i, line.len())).filter(|r| line.is_char_boundary(r.start) && line.is_char_boundary(r.end)) {
+                        highlights = text_select::with_selection(highlights, r, sel_bg);
+                    }
                     if !wrap && line.len() > cols.get() {
                         cols.set(line.chars().count());
                     }
                     let targets: Vec<String> = found.iter().map(|r| link_target(&line[r.clone()])).collect();
-                    let styled = StyledText::new(line).with_highlights(highlights);
+                    let drawn = SharedString::from(line);
+                    let styled = StyledText::new(drawn.clone()).with_highlights(highlights);
+                    let layout = styled.layout().clone();
                     let text = if targets.is_empty() {
                         styled.into_any_element()
                     } else {
@@ -384,6 +480,29 @@ impl Render for TextView {
                         .w_full()
                         .items_start()
                         .px_2()
+                        .cursor_text()
+                        .on_mouse_down(MouseButton::Left, {
+                            let (this, layout, drawn) = (this.clone(), layout.clone(), drawn.clone());
+                            move |ev: &MouseDownEvent, _, cx| {
+                                let pos = Pos { line: i, off: offset_at(&layout, ev.position, drawn.len()) };
+                                let _ = this.update(cx, |v, cx| v.press(pos, &drawn, ev.click_count, ev.modifiers.shift, cx));
+                                // a press on the text selects: it does not also drag the file out of the window, as a press elsewhere does
+                                cx.stop_propagation();
+                            }
+                        })
+                        .on_mouse_move({
+                            let (this, layout, len) = (this.clone(), layout.clone(), drawn.len());
+                            move |ev: &MouseMoveEvent, _, cx| {
+                                let pos = Pos { line: i, off: offset_at(&layout, ev.position, len) };
+                                let _ = this.update(cx, |v, cx| v.drag_to(pos, ev.pressed_button == Some(MouseButton::Left), cx));
+                            }
+                        })
+                        .on_mouse_up(MouseButton::Left, {
+                            let this = this.clone();
+                            move |_, _, cx| {
+                                let _ = this.update(cx, |v, _| v.dragging = false);
+                            }
+                        })
                         .when(numbers, |d| {
                             d.child(div().w(gutter).flex_shrink_0().pr_3().text_right().text_color(num_c).child((i + 1).to_string()))
                         })
