@@ -1106,6 +1106,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Durum çubuğunda \"Düzenleyicide aç\" düğmesi", "\"Open in editor\" button in the status bar"),
     ("Git depolarında göster", "Show in Git repositories"),
     ("Her zaman göster", "Always show"),
+    ("rustyfiles zaten yönetici olarak çalışıyor ve normal açılan bir rustyfiles ona ulaşamıyor. O pencereyi kullanın ya da onu kapatıp rustyfiles'ı yeniden açın.", "rustyfiles is already running as administrator, and a normal launch can't reach it. Use that window, or close it and open rustyfiles again."),
     ("Gösterme", "Don't show"),
     ("Düzenleyici", "Editor"),
     ("Düzenleyici seç", "Choose editor"),
