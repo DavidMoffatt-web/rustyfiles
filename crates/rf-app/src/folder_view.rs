@@ -4167,11 +4167,13 @@ impl FolderView {
     }
 
     /// The layouts Ctrl+wheel steps through with Settings › "Ctrl+wheel changes the layout" (issue 333), in this order.
-    const WHEEL_LAYOUTS: [(ViewMode, GridStyle); 5] = [
+    /// (Photos sits after the grid's tiles: it was missing, so Ctrl+wheel never reached it, issue 1710.)
+    const WHEEL_LAYOUTS: [(ViewMode, GridStyle); 6] = [
         (ViewMode::Details, GridStyle::Tiles),
         (ViewMode::Grid, GridStyle::List),
         (ViewMode::Grid, GridStyle::Cards),
         (ViewMode::Grid, GridStyle::Tiles),
+        (ViewMode::Grid, GridStyle::Photos),
         (ViewMode::Columns, GridStyle::Tiles),
     ];
 
@@ -4179,7 +4181,7 @@ impl FolderView {
     fn step_layout(&mut self, delta: i32, cx: &mut Context<Self>) {
         let now = match self.view_mode {
             ViewMode::Details => 0,
-            ViewMode::Columns => 4,
+            ViewMode::Columns => Self::WHEEL_LAYOUTS.len() - 1,
             ViewMode::Grid => Self::WHEEL_LAYOUTS.iter().position(|(m, s)| *m == ViewMode::Grid && *s == self.grid_style).unwrap_or(3),
         };
         let next = (now as i32 + delta).clamp(0, Self::WHEEL_LAYOUTS.len() as i32 - 1) as usize;
