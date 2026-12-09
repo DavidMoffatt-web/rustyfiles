@@ -27,6 +27,16 @@ enum SelfTest {
         try? "hello".write(to: a.appendingPathComponent("folder/inner/note.txt"), atomically: true, encoding: .utf8)
         let um = FileUndo.shared.manager
 
+        let sidebarOrder = AppSettings.defaultSidebarSectionOrder
+        check(AppSettings.normalizedSidebarSectionOrder([]) == sidebarOrder,
+              "a missing sidebar order keeps the original layout")
+        check(AppSettings.normalizedSidebarSectionOrder(["drives", "unknown", "drives"]) == [.drives, .libraries, .pinned, .cloud, .tree, .tags],
+              "the saved sidebar order skips duplicates and unknown sections and appends missing ones")
+        check(SidebarSectionOrderView.moving(sidebarOrder, from: 0, before: sidebarOrder.count) == Array(sidebarOrder.dropFirst()) + [.libraries]
+                && SidebarSectionOrderView.moving(sidebarOrder, from: 1, before: 0).first == .pinned
+                && SidebarSectionOrderView.moving(sidebarOrder, from: 1, before: 2) == sidebarOrder,
+              "a sidebar drop can move a section to either end or leave it in place")
+
         do {
             let folder = try Folder.open(path: a.path, column: .name, ascending: true, foldersFirst: true, showHidden: false)
             let tab = BrowserTab(url: a)
