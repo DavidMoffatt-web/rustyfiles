@@ -185,6 +185,10 @@ debug = false
 [profile.dev.package.rf-core]
 opt-level = 2
 
+# so do the decoders' (a 4K DNxHR frame unoptimized: 5 fps on a Ryzen 5 5600G, under the speed tests' limit)
+[profile.dev.package.rustdecoder]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "thin"
