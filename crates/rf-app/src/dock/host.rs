@@ -851,6 +851,8 @@ pub fn set_side_squeeze(mon: MonId, sq: &Squeeze, cx: &mut App) {
         });
     })
     .detach();
+    // (the gaps beside a side island are as high as its glass)
+    super::gaps::refresh(cx);
 }
 
 /// Places the windows of every dock by the current work area, scale and widths. The rectangles are worked out now, the windows are moved
@@ -905,6 +907,7 @@ pub fn request_layout(cx: &mut App) {
     super::thin::layout_applied(cx);
     // the corners follow the monitors, and the taskbar's hide
     super::corners::refresh(cx);
+    super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
 }
 
@@ -971,6 +974,7 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     }
     // (a full-screen program takes the screen's corners too)
     super::corners::refresh(cx);
+    super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
 }
 
@@ -1098,7 +1102,7 @@ pub(super) fn sync_island_effects(
 }
 
 /// Opens the Dock's own right-click menu (same as Shift+Right-Click on an island) when the user right-clicks anywhere on the
-/// maximised backdrop strip (`Blur`, `Solid`, or `MergeBar`).
+/// maximised backdrop strip (`Blur`, `Solid`, or `MergeBar`), or, with the setting for it, in the room between two islands (`gaps.rs`).
 pub(super) fn open_backdrop_menu(mon: MonId, screen_x: i32, screen_y: i32, cx: &mut App) {
     let Some((kind, glass)) = cx.try_global::<Host>().and_then(|host| {
         let d = host.dock(mon)?;
@@ -1172,6 +1176,34 @@ pub(super) fn corner_monitors(cx: &App) -> Vec<(u32, Rect, f32)> {
             (d.id.0, mon.rect, mon.scale())
         })
         .collect()
+}
+
+/// The room between the islands of every dock that is on show, for the windows that take a right click there (see
+/// `rf_win::dock::gaps`). None for a dock that is hidden by a full-screen program or by auto-hide, or whose islands are sliding. A
+/// side island's glass is taken as it is DRAWN NOW ([`current_glass_rect_on`]): the gap beside a tall side island of a thin dock is as
+/// low as that island, and does not lie on the maximized window above it. The strip between the dock and the edge it stands at comes
+/// last (`gaps::under`): the edge of the area the islands were placed in, which is the taskbar's top while Windows' taskbar is there.
+pub(super) fn gaps(cx: &App) -> Vec<rf_win::dock::gaps::Gap> {
+    let Some(host) = cx.try_global::<Host>() else { return Vec::new() };
+    let edge = host.prefs.position;
+    let mut out = Vec::new();
+    for d in host.docks.iter().filter(|d| !d.fullscreen && !d.tucked && !d.sliding) {
+        let Some(geo) = d.geo else { continue };
+        let glass: Vec<Rect> = d
+            .placed
+            .iter()
+            .map(|p| {
+                let rest = geo.glass(p.kind);
+                if p.kind == Kind::Middle { rest } else { layout::edge_axes(lowered_rect(layout::edge_axes(rest, edge), d.side_drop), edge) }
+            })
+            .collect();
+        let hwnds: Vec<isize> = d.placed.iter().map(|p| p.hwnd).collect();
+        let behind = rf_win::dock::band_backdrop::lowest_island(&hwnds);
+        let mut rects = rf_win::dock::gaps::between(&glass, edge);
+        rects.extend(host.area_of(d).and_then(|(_, area)| rf_win::dock::gaps::under(&glass, area, edge)));
+        out.extend(rects.into_iter().enumerate().map(|(slot, rect)| rf_win::dock::gaps::Gap { mon: d.id.0, slot, rect, behind }));
+    }
+    out
 }
 
 /// Auto-hide: brings `mon`'s dock up now, for a panel that is about to open above it.
@@ -1402,6 +1434,7 @@ fn sync_docks(cx: &mut App) -> Vec<MonId> {
     // the middle islands show the apps their monitor's rule asks for: the set of docks changed
     refresh_apps(cx);
     super::corners::refresh(cx);
+    super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
     moved
 }
@@ -1774,6 +1807,8 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
         // a panel above a sliding island would float on its own
         super::panel::close(rf_win::dock::panel::CloseCause::FullScreen, cx);
     }
+    // (the islands leave their places: the gaps between them go until the slide is over)
+    super::gaps::refresh(cx);
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(SLIDE_FRAME).await;
@@ -1804,6 +1839,7 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
                 });
                 if done {
                     super::corners::refresh(cx);
+                    super::gaps::refresh(cx);
                 }
                 !done
             });
@@ -2186,6 +2222,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     crate::shell::cover::refresh_dock_windows(cx);
     // (the taskbar's hide may just have been switched: the slow watch would see it too)
     super::corners::refresh(cx);
+    super::gaps::on_settings(cx);
     super::band_backdrop::on_settings(cx);
 }
 
@@ -2265,6 +2302,7 @@ pub fn shutdown(cx: &mut App) {
         return;
     }
     super::corners::stop(cx);
+    super::gaps::stop(cx);
     super::bin_feed::stop(cx);
     super::band_backdrop::stop(cx);
     let mut host = cx.remove_global::<Host>();
@@ -2476,6 +2514,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     sync_autohide(cx);
     // the screen's bottom corners: Start and Show desktop
     super::corners::start(cx);
+    // the room between the islands as a right-click target (nothing runs while the setting is off)
+    super::gaps::on_settings(cx);
     // the Recycle Bin's icon follows the bin
     super::bin_feed::start(cx);
     // the thin dock first so `ThinHost` is ready before `band_backdrop::start` reads its state (issue 1065)

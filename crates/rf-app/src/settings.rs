@@ -1489,6 +1489,10 @@ pub struct Settings {
     pub dock_preview_middle_close: bool,
     /// A right click on an app's icon in the dock opens the dock's own app menu (on). Off: it does nothing, as before.
     pub dock_app_menu: bool,
+    /// A right click in the room between two islands of the dock, or between the dock and the edge it stands at, opens the dock's own
+    /// menu, the one of the empty glass (off). Off: the click goes to what is behind the dock, the desktop's menu on the bare desktop.
+    /// On, that room takes every other click too.
+    pub dock_gap_menu: bool,
     /// While a window is maximised on the dock's monitor the middle island drops to the side islands' height, the band it reserves
     /// shrinks with it, and it grows back when the pointer comes near (on; the dock itself is opt-in). Off: the dock of before.
     pub dock_thin_when_maximized: bool,
@@ -1907,6 +1911,7 @@ impl Default for Settings {
             dock_hover_previews: true,
             dock_preview_middle_close: false,
             dock_app_menu: true,
+            dock_gap_menu: false,
             dock_thin_when_maximized: true,
             dock_start_recommended: true,
             // on: the Start panel grows out of the island; the switch on the Dock page turns it off
