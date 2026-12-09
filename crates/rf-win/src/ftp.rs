@@ -237,7 +237,12 @@ fn fetch(conn: &Handle, path: &str, is_dir: bool, local: &Path, depth: u32) -> s
     }
     std::fs::create_dir_all(local)?;
     for e in list_on(conn, path)? {
-        let leaf = safe_leaf_name(&e.name)?;
+        // a name that could step out of the folder or that Windows cannot make is left out, the rest is still downloaded
+        // (one odd name on a Linux server, like "notes:1" or "aux.c", used to stop the whole download)
+        let Ok(leaf) = safe_leaf_name(&e.name) else {
+            log::warn!("ftp download: left out {:?} in {path}", e.name);
+            continue;
+        };
         fetch(conn, &join(path, leaf), e.is_dir(), &local.join(leaf), depth + 1)?;
     }
     Ok(())
