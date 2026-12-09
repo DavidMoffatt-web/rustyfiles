@@ -336,7 +336,12 @@ impl Viewer for MarkdownViewer {
             Ok(t) => self.text = Some(cx.new(|cx| TextViewState::markdown(&html_blocks_as_text(&github_alerts(&t)), cx))),
             Err(e) => self.error = Some(e),
         }
-        Prepared::new((900.0, 760.0), super::file_name(&f.path))
+        let mut p = Prepared::new((900.0, 760.0), super::file_name(&f.path));
+        // (a press and drag on the text selects it, also one that starts beside the letters: in a margin, between paragraphs, at
+        // the empty end of a short line. Dragging the file out from the body took those presses, and a selection turned into a
+        // file drag. The image, PDF and video views keep their body for their own gestures the same way.)
+        p.drag_by_body = false;
+        p
     }
     fn render(&mut self, window: &mut Window, _cx: &mut App) -> AnyElement {
         let p = crate::theme::Palette::for_window(window);

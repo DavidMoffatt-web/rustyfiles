@@ -78,7 +78,10 @@ impl Viewer for DocumentViewer {
             }
             DocView { doc: None, text: None }
         }));
-        Prepared::new((900.0, 760.0), super::file_name(&f.path))
+        let mut p = Prepared::new((900.0, 760.0), super::file_name(&f.path));
+        // (a press and drag here selects text: see the Markdown view)
+        p.drag_by_body = false;
+        p
     }
     fn render(&mut self, _window: &mut Window, _cx: &mut App) -> AnyElement {
         match &self.view {
