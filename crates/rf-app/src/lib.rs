@@ -28,6 +28,7 @@ mod calc;
 mod command_palette;
 mod conflict_dialog;
 mod ctx_menu;
+mod disk_dupes;
 mod disk_usage;
 pub mod dock;
 mod desktop_page;

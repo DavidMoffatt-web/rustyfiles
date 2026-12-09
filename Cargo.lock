@@ -6836,6 +6836,7 @@ name = "rf-win"
 version = "1.1.6"
 dependencies = [
  "anyhow",
+ "blake3",
  "cfb",
  "chrono",
  "crc32fast",
