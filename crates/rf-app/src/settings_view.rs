@@ -2728,7 +2728,12 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             L::House,
             t!("Komut çubuğu Ana Sayfa'da da dursun"),
             Some(t!("Ana Sayfa açıkken komut çubuğu gizlenmez, düğmeleri soluk kalır: çift bölmede bölmeler arasında geçince listeler yerinden oynamaz")),
-            sw("commandbar-on-home", p, s.commandbar_on_home, |s, v| s.commandbar_on_home = v),
+            // (the Windows look has its own value, on by default: see `commandbar_on_home_explorer_look`, issue 1734)
+            if s.windows_file_explorer_theme {
+                sw("commandbar-on-home", p, s.commandbar_on_home_explorer_look, |s, v| s.commandbar_on_home_explorer_look = v)
+            } else {
+                sw("commandbar-on-home", p, s.commandbar_on_home, |s, v| s.commandbar_on_home = v)
+            },
         )),
         (ag(AppearanceGroup::Toolbar), card(
             p,
