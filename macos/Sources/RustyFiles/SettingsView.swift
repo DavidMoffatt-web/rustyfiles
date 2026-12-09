@@ -1009,7 +1009,12 @@ final class SettingsView: FlippedView, NSTextFieldDelegate {
     @objc private func settingsChanged(_ note: Notification) {
         // a setting can decide which rows a page has: rebuilt, unless a slider or the colour
         // panel is being dragged
-        if !["surfaceWash", "accent", "listBackground", "listImageVisibility"].contains(AppSettings.changedKey(note)) {
+        let key = AppSettings.changedKey(note)
+        if key == "sidebarSectionOrder" {
+            for (_, view) in rows { (view as? SidebarSectionOrderView)?.reloadOrder() }
+            return
+        }
+        if !["surfaceWash", "accent", "listBackground", "listImageVisibility"].contains(key) {
             let y = scroll.contentView.bounds.origin.y
             rebuild()
             layoutSubtreeIfNeeded()

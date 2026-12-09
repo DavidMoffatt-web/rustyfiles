@@ -5,81 +5,137 @@ import AppKit
 final class SidebarSectionOrderView: FlippedView, NSTableViewDataSource, NSTableViewDelegate {
     typealias Section = AppSettings.SidebarSection
     private static let rowType = NSPasteboard.PasteboardType("com.rustyfiles.sidebar-section")
-    private let sections = AppSettings.sidebarSectionOrder.filter { $0 != .tags || TagsSupport.ready }
+    private var sections = AppSettings.sidebarSectionOrder.filter { $0 != .tags || TagsSupport.ready }
     private let table = NSTableView()
     private let scroll = NSScrollView()
-    private let hint = NSTextField(wrappingLabelWithString: String(localized: "Drag sections to reorder the sidebar, or select a section and use Move Up or Move Down."))
+    private let head = SettingsCardView(
+        title: String(localized: "Sidebar sections"),
+        detail: String(localized: "Drag sections to reorder the sidebar, or select a section and use Move Up or Move Down."),
+        icon: nil, control: nil, drawsBackground: false)
+
+    private final class SectionRow: NSTableRowView {
+        override var isEmphasized: Bool { get { false } set {} }
+    }
+
+    private final class SectionSwitch: NSSwitch {
+        var onChange: ((Bool) -> Void)?
+
+        @objc func changed() { onChange?(state == .on) }
+    }
     private lazy var up = ClosureButton(title: String(localized: "Move Up")) { [weak self] in self?.moveSelected(by: -1) }
     private lazy var down = ClosureButton(title: String(localized: "Move Down")) { [weak self] in self?.moveSelected(by: 1) }
     private lazy var reset = ClosureButton(title: String(localized: "Restore defaults")) { AppSettings.sidebarSectionOrder = AppSettings.defaultSidebarSectionOrder }
     private lazy var buttons = ControlRow([up, down, reset])
-    private let nameColumn = NSTableColumn(identifier: .init("name"))
-    private let visibilityColumn = NSTableColumn(identifier: .init("visible"))
+    private let sectionColumn = NSTableColumn(identifier: .init("section"))
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        hint.textColor = .secondaryLabelColor
-        hint.font = Metrics.textSm
-        table.rowHeight = 30
+        for button in [up, down, reset] { button.bezelStyle = .push }
+        table.style = .inset
+        table.headerView = nil
+        table.rowHeight = 36
+        table.intercellSpacing = .zero
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        table.usesAlternatingRowBackgroundColors = true
         table.setAccessibilityLabel(String(localized: "Sidebar sections"))
-        nameColumn.title = String(localized: "Name")
-        nameColumn.minWidth = 120
-        visibilityColumn.title = String(localized: "Show")
-        visibilityColumn.width = max(80, visibilityColumn.headerCell.cellSize.width + 16)
-        visibilityColumn.resizingMask = []
-        table.addTableColumn(nameColumn)
-        table.addTableColumn(visibilityColumn)
+        table.addTableColumn(sectionColumn)
         table.delegate = self
         table.dataSource = self
         table.registerForDraggedTypes([Self.rowType])
         table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.setDraggingSourceOperationMask([], forLocal: false)
         scroll.documentView = table
-        scroll.borderType = .bezelBorder
-        [hint, scroll, buttons].forEach(addSubview)
+        scroll.drawsBackground = false
+        table.backgroundColor = .clear
+        scroll.borderType = .noBorder
+        [head, scroll, buttons].forEach(addSubview)
         updateButtons()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    var minWidth: CGFloat { max(280, buttons.intrinsicContentSize.width) }
+    var minWidth: CGFloat { max(280, head.minWidth, buttons.intrinsicContentSize.width + 32) }
 
-    private func hintHeight(for width: CGFloat) -> CGFloat {
-        ceil(hint.sizeThatFits(NSSize(width: width, height: 1000)).height)
+    private var listHeight: CGFloat { CGFloat(sections.count) * table.rowHeight + 8 }
+
+    func height(for width: CGFloat) -> CGFloat { head.height(for: width) + listHeight + buttons.intrinsicContentSize.height + 20 }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let p = Palette.of(self)
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Metrics.radius, yRadius: Metrics.radius)
+        p.hover.setFill()
+        outline.fill()
+        p.border.setStroke()
+        outline.stroke()
+        p.divider.setFill()
+        NSRect(x: 16, y: head.height(for: bounds.width), width: max(0, bounds.width - 32), height: 1).fill()
     }
 
-    private var listHeight: CGFloat { CGFloat(sections.count) * (table.rowHeight + table.intercellSpacing.height) + 30 }
-
-    func height(for width: CGFloat) -> CGFloat { hintHeight(for: width) + listHeight + buttons.intrinsicContentSize.height + 16 }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     override func layout() {
         super.layout()
         let w = bounds.width
-        let h = hintHeight(for: w)
-        hint.frame = NSRect(x: 0, y: 0, width: w, height: h)
-        scroll.frame = NSRect(x: 0, y: h + 8, width: w, height: listHeight)
+        let h = head.height(for: w)
+        head.frame = NSRect(x: 0, y: 0, width: w, height: h)
+        scroll.frame = NSRect(x: 0, y: h + 1, width: w, height: listHeight)
         let size = buttons.intrinsicContentSize
-        buttons.frame = NSRect(x: 0, y: scroll.frame.maxY + 8, width: size.width, height: size.height)
+        buttons.frame = NSRect(x: w - size.width - 16, y: scroll.frame.maxY + 7, width: size.width, height: size.height)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { sections.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SectionRow() }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let section = sections[row]
-        if tableColumn === visibilityColumn {
-            let button = ClosureButton(title: "") { AppSettings.setShowsSection(section, !AppSettings.showsSection(section)) }
-            button.setButtonType(.switch)
-            button.state = AppSettings.showsSection(section) ? .on : .off
-            button.setAccessibilityLabel(section.title)
-            return button
+        let label = NSTextField(labelWithString: section.title)
+        label.font = Metrics.textSm
+        label.lineBreakMode = .byTruncatingTail
+        let button = SectionSwitch()
+        button.state = AppSettings.showsSection(section) ? .on : .off
+        button.target = button
+        button.action = #selector(SectionSwitch.changed)
+        button.onChange = { AppSettings.setShowsSection(section, $0) }
+        button.setAccessibilityLabel(section.title)
+        let grip = NSImageView(image: NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: nil) ?? NSImage())
+        grip.contentTintColor = .secondaryLabelColor
+        grip.setAccessibilityElement(false)
+        let cell = NSTableCellView()
+        cell.textField = label
+        for view in [grip, label, button] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(view)
         }
-        return NSTextField(labelWithString: section.title)
+        NSLayoutConstraint.activate([
+            grip.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
+            grip.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            grip.widthAnchor.constraint(equalToConstant: 16),
+            grip.heightAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: grip.trailingAnchor, constant: 10),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -12),
+            button.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
+            button.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) { updateButtons() }
+
+    func reloadOrder() {
+        let row = table.selectedRow
+        let selected = sections.indices.contains(row) ? sections[row] : nil
+        sections = AppSettings.sidebarSectionOrder.filter { $0 != .tags || TagsSupport.ready }
+        table.reloadData()
+        if let selected, let index = sections.firstIndex(of: selected) {
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        }
+        updateButtons()
+    }
 
     private func updateButtons() {
         let row = table.selectedRow
@@ -134,8 +190,12 @@ final class SidebarSectionOrderView: FlippedView, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
         guard let from = sourceRow(info), dropOperation == .above else { return false }
-        // Saving rebuilds the settings page; let AppKit finish the drop first.
-        DispatchQueue.main.async { [self] in move(from: from, before: row) }
+        // Let AppKit finish the drop before reloading the table.
+        let order = sections
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.sections == order else { return }
+            self.move(from: from, before: row)
+        }
         return true
     }
 }

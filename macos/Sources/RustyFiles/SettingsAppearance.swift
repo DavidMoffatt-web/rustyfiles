@@ -411,7 +411,6 @@ extension SettingsContent {
                 (String(localized: "Remove"), { i in var l = QuickCommands.all; if l.indices.contains(i) { l.remove(at: i); QuickCommands.all = l } }),
             ],
             buttons: [(String(localized: "Add command…"), { QuickCommands.edit(nil) })]))
-        rows.append(.section(String(localized: "Sidebar sections")))
         rows.append(.sidebarSectionOrder)
         rows.append(.card(
             title: String(localized: "Compact sidebar"), detail: String(localized: "The sidebar's rows get thinner; more places show without scrolling"), icon: nil,
