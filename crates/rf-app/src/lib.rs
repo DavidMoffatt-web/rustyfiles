@@ -703,6 +703,12 @@ pub fn main() {
     if std::env::args().nth(1).as_deref() == Some(rf_win::neighbours::ARG) {
         std::process::exit(rf_win::neighbours::helper_main());
     }
+    // `--ime-settings <text service> <language> <profile>`: an IME's own settings, asked of the IME in a process that ends with them,
+    // from the dock's menu on the input language (see rf_win::inputlang::settings_helper_main)
+    if std::env::args().nth(1).as_deref() == Some(rf_win::inputlang::SETTINGS_ARG) {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(rf_win::inputlang::settings_helper_main(&rest));
+    }
     // `--thumb-helper`: the process that decodes video thumbnails for the file manager, nothing else (see video_thumb): no window, no
     // settings, no logging; it talks on stdin and stdout and ends with them
     if video_thumb_helper::is_arg(std::env::args().nth(1).as_deref()) {
