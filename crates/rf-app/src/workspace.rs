@@ -558,6 +558,9 @@ pub fn any_main_window(cx: &App) -> bool {
         .is_some_and(|g| g.0.iter().any(|(h, ws)| ws.upgrade().is_some() && open.iter().any(|w| w.window_id() == h.window_id())))
 }
 
+pub(crate) const WIN_E_ARG: &str = "--win-e";
+pub(crate) const WIN_E_PLACE: &str = "shell:MyComputerFolder";
+
 /// A second launch's message that asks for a file to be shown selected in its folder
 /// (`rustyfiles /select,<file>`, like Explorer).
 pub const SELECT_PREFIX: &str = "\u{1}select:";
@@ -675,6 +678,7 @@ fn session_key(left: &[String], panes: &[crate::settings::SessionPane], marks: &
 /// What a launch message opens: a folder (or Home), and maybe a name to select there.
 pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     let m = msg.trim();
+    let m = if m == WIN_E_ARG { WIN_E_PLACE } else { m };
     if let Some(rest) = m.strip_prefix(SHELL_PREFIX) {
         let (parsing, name) = rest.split_once('\t').unwrap_or((rest, ""));
         return (Location::Shell { parsing: parsing.to_string(), name: name.to_string() }, None);
@@ -810,7 +814,7 @@ pub static START_SELECT: std::sync::Mutex<Option<String>> = std::sync::Mutex::ne
 static LOOK_FOLLOWED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 /// Whether any non-picker main browser window is currently open.
-fn has_browser_window(cx: &App) -> bool {
+pub(crate) fn has_browser_window(cx: &App) -> bool {
     let open = cx.windows();
     cx.try_global::<OpenWorkspaces>().is_some_and(|g| {
         g.0.iter().any(|(h, ws)| {
@@ -820,11 +824,34 @@ fn has_browser_window(cx: &App) -> bool {
     })
 }
 
-/// Start location for a new window opened from an IPC launch when no existing window took it:
-/// `None` restores the session (or startup pages) when no browser window is open and no target
-/// was given, so reopening the app from background mode behaves like a fresh start.
-fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location) -> Option<Location> {
-    if msg.trim().is_empty() && !has_browser_window { None } else { Some(loc) }
+#[derive(Debug, PartialEq)]
+pub(crate) enum WindowStart {
+    Default,
+    At(Location),
+    RestoreAndAdd(Location),
+}
+
+impl From<Option<Location>> for WindowStart {
+    fn from(start: Option<Location>) -> Self {
+        start.map_or(Self::Default, Self::At)
+    }
+}
+
+pub(crate) fn can_restore_win_e_session(prefs: &crate::settings::Settings) -> bool {
+    prefs.run_in_background && prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty()
+}
+
+fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location, prefs: &crate::settings::Settings) -> WindowStart {
+    if !has_browser_window {
+        if msg.trim().is_empty() {
+            return WindowStart::Default;
+        }
+        // A Win+E that names a place must not replace the saved tabs when reopening from the background (issue 1516).
+        if msg.trim() == WIN_E_ARG && can_restore_win_e_session(prefs) {
+            return WindowStart::RestoreAndAdd(loc);
+        }
+    }
+    WindowStart::At(loc)
 }
 
 pub fn route_ipc(msg: String, cx: &mut App) {
@@ -928,9 +955,9 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         }
     }
     *START_SELECT.lock().unwrap() = select;
-    let start = launch_window_start(&msg, has_browser_window(cx), loc);
+    let start = launch_window_start(&msg, has_browser_window(cx), loc, cx.global::<crate::settings::Settings>());
     // (a new window comes to the front the same way: issue 379)
-    let made = crate::open_main_window_in_front(start, cx).is_some();
+    let made = crate::open_main_window_in_front_with_start(start, None, cx).is_some();
     crate::shell::desktop::open::mark("main: a new window was made for the place");
     made
 }
@@ -1041,8 +1068,8 @@ pub(crate) fn tab_terminal_dir(loc: &Location) -> Option<PathBuf> {
 }
 
 impl Workspace {
-    pub fn new(
-        start: Option<Location>,
+    pub(crate) fn new(
+        start: WindowStart,
         ipc: Option<futures::channel::mpsc::UnboundedReceiver<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1358,6 +1385,11 @@ impl Workspace {
             _palette_sub: None,
             _subs: { let mut s = subs; s.push(shelf_sub); s },
         };
+        let (start, extra_tab) = match start {
+            WindowStart::Default => (None, None),
+            WindowStart::At(loc) => (Some(loc), None),
+            WindowStart::RestoreAndAdd(loc) => (None, Some(loc)),
+        };
         match start {
             Some(loc) => {
                 let select = START_SELECT.lock().unwrap().take();
@@ -1400,6 +1432,9 @@ impl Workspace {
                 this.activate(0, window, cx);
             }
             None => this.open_tab(Location::Home, window, cx),
+        }
+        if let Some(loc) = extra_tab {
+            this.open_tab(loc, window, cx);
         }
         // The tabs a window opens WITH are simply there: the opening animation is for a tab that is opened in a window one is looking
         // at. WHY: `open_tab` started it for the first tab too, so every new window spent its first third of a second growing its
@@ -8607,13 +8642,38 @@ mod launch_tests {
 
     #[test]
     fn empty_launch_restores_session_only_when_no_browser_window_is_open() {
-        use super::launch_window_start;
-        assert_eq!(launch_window_start("", false, Location::Home), None);
-        assert_eq!(launch_window_start("  ", false, Location::Home), None);
-        assert_eq!(launch_window_start("", true, Location::Home), Some(Location::Home));
+        use super::{WindowStart, launch_window_start};
+        let prefs = crate::settings::Settings::default();
+        assert_eq!(launch_window_start("", false, Location::Home, &prefs), WindowStart::Default);
+        assert_eq!(launch_window_start("  ", false, Location::Home, &prefs), WindowStart::Default);
+        assert_eq!(launch_window_start("", true, Location::Home, &prefs), WindowStart::At(Location::Home));
+    }
+
+    #[test]
+    fn win_e_reopening_from_background_keeps_the_saved_session_and_opens_this_pc() {
+        use super::{WIN_E_ARG, WIN_E_PLACE, WindowStart, launch_window_start};
+        use crate::settings::{Settings, StartupPref};
+
+        let (target, select) = parse_launch(WIN_E_ARG);
+        assert_eq!(target, Location::from_shell_name(WIN_E_PLACE).unwrap());
+        assert_eq!(select, None);
+        let mut prefs = Settings::default();
+        prefs.run_in_background = true;
+        prefs.session_tabs.push(r"C:\Saved".into());
+        assert_eq!(launch_window_start(WIN_E_ARG, false, target.clone(), &prefs), WindowStart::RestoreAndAdd(target.clone()));
+        assert_eq!(launch_window_start(WIN_E_ARG, true, target.clone(), &prefs), WindowStart::At(target.clone()));
+        assert_eq!(launch_window_start(WIN_E_PLACE, false, target.clone(), &prefs), WindowStart::At(target.clone()));
         let docs = Location::Path(PathBuf::from(r"C:\Docs"));
-        assert_eq!(launch_window_start(r"C:\Docs", false, docs.clone()), Some(docs.clone()));
-        assert_eq!(launch_window_start(r"C:\Docs", true, docs.clone()), Some(docs));
+        assert_eq!(launch_window_start(r"C:\Docs", false, docs.clone(), &prefs), WindowStart::At(docs));
+
+        prefs.startup = StartupPref::Pages;
+        assert_eq!(launch_window_start(WIN_E_ARG, false, target.clone(), &prefs), WindowStart::At(target.clone()));
+        prefs.startup = StartupPref::Continue;
+        prefs.run_in_background = false;
+        assert_eq!(launch_window_start(WIN_E_ARG, false, target.clone(), &prefs), WindowStart::At(target.clone()));
+        prefs.run_in_background = true;
+        prefs.session_tabs.clear();
+        assert_eq!(launch_window_start(WIN_E_ARG, false, target.clone(), &prefs), WindowStart::At(target));
     }
 
     /// Issue 20: a window split in two panes at different folders came back with one pane. The second pane of a tab is kept with its
