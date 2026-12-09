@@ -152,7 +152,13 @@ fn open_media(path: &std::path::Path) -> Opened {
         },
         Err(e) if rf_win::preview_host::is_playable(path) => {
             log::info!("look: rf-player cannot open {}, Media Foundation: {e:#}", path.display());
-            (Kind::Mf(None), Prepared::new((960.0, 540.0), name))
+            // the picture's size and rotation from rustdecoder's container parser, which reads what FilmCraft's does not (a
+            // Sony camera's MP4 whose 'fl32' audio entry is longer than its table): without them the window and the video's
+            // rectangle were 16:9, and a vertical 4K clip was drawn a third as wide with black around it
+            match rd_video::probe(path) {
+                Some(p) => (Kind::Mf(Some((p.width as f32, p.height as f32))), Prepared::new(video_window(p.width, p.height, (1, 1)), name)),
+                None => (Kind::Mf(None), Prepared::new((960.0, 540.0), name)),
+            }
         }
         Err(e) => (Kind::Failed(format!("{e:#}")), Prepared::new((520.0, 220.0), name)),
     };
