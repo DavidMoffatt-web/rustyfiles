@@ -250,11 +250,43 @@ struct Colors {
     code_bg: Hsla,
 }
 
+impl Colors {
+    fn of(window: &Window, cx: &App) -> Self {
+        let theme = cx.global::<gpui_kit::component::Theme>();
+        Colors { text: window.text_style().color, link: theme.link, muted: theme.muted_foreground, code_bg: theme.accent }
+    }
+}
+
 fn render(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(block) = node.data::<Block>() else { return div().into_any_element() };
-    let theme = cx.global::<gpui_kit::component::Theme>();
-    let colors = Colors { text: window.text_style().color, link: theme.link, muted: theme.muted_foreground, code_bg: theme.accent };
-    render_block(block, colors, window)
+    render_block(block, Colors::of(window, cx), window)
+}
+
+/// Plain text (a text file in the file manager's preview pane), each line in its own direction: a line whose first strong
+/// letter is right-to-left stands at the right edge and is cut into rows in reading order, as in DirectLook's text viewer; any
+/// other line is drawn as before. A text without right-to-left letters is drawn as one text, as it always was.
+pub(crate) fn plain_text(text: &SharedString, window: &Window, cx: &App) -> AnyElement {
+    if !crate::rtl::has_rtl(text) {
+        return text.clone().into_any_element();
+    }
+    let colors = Colors::of(window, cx);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(text.lines().map(|line| {
+            if crate::rtl::first_strong_is_rtl(line) {
+                // (a tab as four spaces, as in DirectLook's text viewer: inside a right-to-left row a tab's width came out wrong and
+                // the row ran past the right edge)
+                let line = line.trim_end().replace('\t', "    ");
+                let rich = Rich { spans: vec![(0..line.len(), Marks::default())], text: line, links: vec![] };
+                RtlText::new(Arc::new(rich), colors).into_any_element()
+            } else {
+                // (an empty line keeps its height)
+                div().child(if line.is_empty() { " ".to_string() } else { line.to_string() }).into_any_element()
+            }
+        }))
+        .into_any_element()
 }
 
 fn render_block(block: &Block, colors: Colors, window: &mut Window) -> AnyElement {
