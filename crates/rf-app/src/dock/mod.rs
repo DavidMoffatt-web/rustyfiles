@@ -53,6 +53,8 @@ mod drop_hint;
 mod eject_view;
 mod empty;
 mod feedback;
+// the room between the islands opens the Dock's menu on a right click (a setting, off by default)
+mod gaps;
 mod grow_host;
 mod grow_head;
 mod grow_view;
