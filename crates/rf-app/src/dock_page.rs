@@ -515,7 +515,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Middle,
             dock,
             L::PanelBottom,
-            t!("İnce dock'u kompakt yap"),
+            t!("Pencere büyütüldüğünde ince Dock'u daralt"),
             Some(t!("Dock inceleşirken simgeler arasındaki boşluğu koruyarak orta adayı yatay olarak daraltır.")),
             Control::Switch(|s| s.dock_compact_when_thin, |s, v| s.dock_compact_when_thin = v),
         ),

@@ -455,43 +455,8 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-    Keys {
-        reserve,
-        position: crate::settings::DockPosition::Bottom,
-        city: city.into(),
-        weather_location: false,
-        look: [52, 50, 67, 62],
-        magnify: crate::settings::DockMagnify::Full,
-        animations: crate::settings::AnimPref::System,
-        own_start: true,
-        own_control_centre: true,
-        own_calendar: true,
-        own_notifications: true,
-        status: Default::default(),
-        side_tall: false,
-        tray_compact: false,
-        tray_two_rows: false,
-        show_desktop: false,
-        clock_seconds: false,
-        battery_level: false,
-        labels: false,
-        pins_left: false,
-        hover_previews: true,
-        app_menu: true,
-        thin_when_maximized: true,
-        compact_when_thin: false,
-        start_recommended: true,
-        start_grow: true,
-        size: Default::default(),
-        all_monitors: true,
-        apps_where: crate::settings::DockAppsWhere::All,
-        middle_shape: (false, false, String::new()),
-        shell: [false; 5],
-        corner_radius: 24,
-        preview_size: 100,
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, hover_previews: true, app_menu: true, thin_when_maximized: true, compact_when_thin: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100 }
     }
-}
-
 
     #[test]
     fn the_dock_reads_the_file_again_only_when_a_setting_it_acts_on_changed() {
