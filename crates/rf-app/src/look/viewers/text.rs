@@ -393,7 +393,7 @@ const PDF: &str = "\u{202C}";
 fn row_offset(layout: &TextLayout) -> Pixels {
     let width = layout.line_layouts().first().map(|l| l.width()).unwrap_or_default();
     let bounds = layout.bounds();
-    let left = (0..=layout.len()).filter_map(|k| layout.position_for_index(k).map(|p| p.x)).min_by(|a, b| a.partial_cmp(b).unwrap()).unwrap_or(bounds.origin.x);
+    let left = (0..=layout.len()).filter_map(|k| layout.position_for_index(k).map(|p| p.x)).min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(bounds.origin.x);
     bounds.origin.x + (bounds.size.width - width).max(px(0.)) - left
 }
 
@@ -404,7 +404,7 @@ fn rtl_index_at(layout: &TextLayout, x: Pixels, is_place: impl Fn(usize) -> bool
     let len = layout.len();
     // (only the places between letters: a Hebrew letter is two bytes, and a place inside it is no place)
     let places: Vec<(usize, Pixels)> = (0..=len).filter(|&k| is_place(k)).filter_map(|k| layout.position_for_index(k).map(|p| (k, p.x))).collect();
-    let Some(&(k, kx)) = places.iter().min_by(|a, b| (a.1 - x).abs().partial_cmp(&(b.1 - x).abs()).unwrap()) else { return 0 };
+    let Some(&(k, kx)) = places.iter().min_by(|a, b| (a.1 - x).abs().partial_cmp(&(b.1 - x).abs()).unwrap_or(std::cmp::Ordering::Equal)) else { return 0 };
     // the next letter's place: to the left of this one in a right-to-left run
     let next = places.iter().find(|(j, _)| *j > k);
     match next {
@@ -628,7 +628,7 @@ impl Render for TextView {
                                                 // the selected letters' places: a right-to-left run puts them right to left, so take the span of them all
                                                 let shift = row_offset(&layout);
                                                 let xs: Vec<Pixels> = chars.iter().filter_map(|&k| layout.position_for_index(k - piece_start + RLE.len()).map(|p| p.x + shift)).collect();
-                                                let (Some(&lo), Some(&hi)) = (xs.iter().min_by(|a, b| a.partial_cmp(b).unwrap()), xs.iter().max_by(|a, b| a.partial_cmp(b).unwrap())) else { return };
+                                                let (Some(&lo), Some(&hi)) = (xs.iter().min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)), xs.iter().max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))) else { return };
                                                 let top = layout.bounds().origin.y;
                                                 window.paint_quad(fill(Bounds::new(point(lo, top), size(hi - lo + px(font_w), layout.line_height())), sel_bg));
                                             })

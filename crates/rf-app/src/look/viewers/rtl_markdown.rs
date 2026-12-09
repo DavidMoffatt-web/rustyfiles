@@ -939,7 +939,7 @@ fn link_at(rich: &Rich, laid: &Laid, bounds: Bounds<Pixels>, pos: Point<Pixels>)
     if x < px(0.) || x > row.line.width() {
         return None;
     }
-    let glyph = row.line.runs.iter().flat_map(|r| &r.glyphs).filter(|g| g.position.x <= x).max_by(|a, b| a.position.x.partial_cmp(&b.position.x).unwrap())?;
+    let glyph = row.line.runs.iter().flat_map(|r| &r.glyphs).filter(|g| g.position.x <= x).max_by(|a, b| a.position.x.partial_cmp(&b.position.x).unwrap_or(std::cmp::Ordering::Equal))?;
     let at = (row.range.start + glyph.index).checked_sub(row.shift)?;
     rich.spans.iter().find(|(r, _)| r.contains(&at)).and_then(|(_, m)| m.link)
 }
