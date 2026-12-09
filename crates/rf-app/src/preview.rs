@@ -907,8 +907,12 @@ impl Preview {
                 let read = cx.background_spawn(async move {
                     // inside an archive: the extracted copy (small members only)
                     let real = if p2.exists() { Some(p2) } else { crate::archive_view::real_copy(&p2) };
-                    // (Markdown without HTML blocks: they close the app, see `html_blocks_as_text`)
-                    real.and_then(|r| read_text_head(&r)).map(|t| if md { crate::look::viewers::markdown::html_blocks_as_text(&t) } else { t })
+                    // (Markdown without HTML blocks: they close the app, see `html_blocks_as_text`; GitHub's alerts as titled quotes,
+                    // as DirectLook shows them, Discord 2026-12-09)
+                    real.and_then(|r| read_text_head(&r)).map(|t| {
+                        use crate::look::viewers::markdown::{github_alerts, html_blocks_as_text};
+                        if md { html_blocks_as_text(&github_alerts(&t)) } else { t }
+                    })
                 });
                 self._task = Some(cx.spawn(async move |this, cx| {
                     let text = read.await;
