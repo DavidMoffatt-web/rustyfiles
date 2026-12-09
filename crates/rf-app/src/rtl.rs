@@ -57,7 +57,7 @@ enum VisualDirection {
     Right,
 }
 
-fn first_strong_is_rtl(text: &str) -> bool {
+pub fn first_strong_is_rtl(text: &str) -> bool {
     text.chars()
         .find_map(|c| match bidi_class(c) {
             BidiClass::R | BidiClass::AL => Some(true),
