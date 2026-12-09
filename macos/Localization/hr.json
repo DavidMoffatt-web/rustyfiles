@@ -1,4 +1,17 @@
 {
+"Mouse Button %@": "Tipka miša %@",
+"Press a keyboard shortcut or click a mouse side button.": "Pritisnite tipkovnički prečac ili kliknite bočnu tipku miša.",
+"At the top of a drive too": "I u korijenu pogona",
+"Off, the folders at a drive's top (Macintosh HD, a USB disk) show “Calculate size”: together they are the whole disk.": "Isključeno: mape u korijenu pogona (Macintosh HD, USB disk) prikazuju „Izračunaj veličinu”: zajedno su cijeli disk.",
+"Rename with a slow second click": "Preimenuj sporim drugim klikom",
+"A click on the name of the item already selected starts renaming it, as in Finder.": "Klik na naziv već odabrane stavke započinje njezino preimenovanje, kao u Finderu.",
+"Torrents and magnet links are downloaded with HyperDownload": "Torrenti i magnet poveznice preuzimaju se pomoću HyperDownloada",
+"HyperDownload is a free add-on of rustyfiles. Install it in Settings › Add-ons, then open the link again.": "HyperDownload je besplatni dodatak za rustyfiles. Instalirajte ga u Postavke › Dodaci, zatim ponovno otvorite poveznicu.",
+"Open Add-ons": "Otvori dodatke",
+"“%@” can’t be moved to the Trash because its volume doesn’t have one.": "„%@” ne može se premjestiti u smeće jer njegov volumen nema smeće.",
+"%lld items can’t be moved to the Trash because their volume doesn’t have one.": "%lld stavki ne može se premjestiti u smeće jer njihov volumen nema smeće.",
+"Do you want to delete them immediately? This can’t be undone.": "Želite li ih odmah izbrisati? To se ne može poništiti.",
+"Delete Immediately": "Izbriši odmah",
 "Package Folder Extensions": "Nastavci mapa-paketa",
 "Add Package Extension": "Dodaj nastavak paketa",
 "Edit Package Extension": "Uredi nastavak paketa",
@@ -1067,5 +1080,6 @@
 "Dual pane: each pane shows its path": "Dvostruka ploča: svaka ploča prikazuje svoj put",
 "Closing the last tab": "Zatvaranje zadnje kartice",
 "Closes the window": "Zatvara prozor",
-"Keeps the window and shows Home": "Zadržava prozor i prikazuje Početno"
+"Keeps the window and shows Home": "Zadržava prozor i prikazuje Početno",
+"Some mice (such as the Logitech MX Master) send swipe events instead of raw side-button events. If your side buttons don’t work, turn on this option.": "Neki miševi (poput Logitech MX Mastera) šalju događaje povlačenja umjesto izvornih događaja bočnih tipki. Ako bočne tipke ne rade, uključite ovu opciju."
 }

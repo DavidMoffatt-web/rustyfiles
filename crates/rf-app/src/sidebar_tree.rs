@@ -198,6 +198,8 @@ pub struct SidebarTree {
     /// The open folder and the follow setting the model was last told about.
     followed: Option<(Option<PathBuf>, bool)>,
     watchers: HashMap<String, DirWatch>,
+    /// Typing a folder's first letters moves the keyboard to it, as in Explorer's tree and our file list (Discord, 2026-12-09).
+    typed: crate::shell::desktop::typeahead::TypeSelect,
     pending_watch: HashSet<String>,
     wanted: HashSet<String>,
     tx: mpsc::UnboundedSender<Msg>,
@@ -347,6 +349,7 @@ impl SidebarTree {
             selected_in_view: true,
             home: dirs::home_dir(),
             followed: None,
+            typed: Default::default(),
             watchers: HashMap::new(),
             pending_watch: HashSet::new(),
             wanted: HashSet::new(),
@@ -609,6 +612,31 @@ impl SidebarTree {
             self.apply_key(k, cx);
             return;
         }
+        // a letter or a digit (with Shift too) goes to the folder whose name starts with what was typed
+        if let Some(ch) = typed
+            && !ch.is_empty()
+            && ch.chars().all(|c| !c.is_control() && !c.is_whitespace())
+            && !matches!(key, "up" | "down" | "left" | "right" | "home" | "end" | "enter" | "escape" | "tab")
+        {
+            cx.stop_propagation();
+            let now = self.now();
+            let items: Vec<(NodeId, String)> = self
+                .model
+                .rows()
+                .iter()
+                .filter(|r| r.kind == rf_core::navtree::RowKind::Node)
+                .map(|r| (r.id, self.model.info(r, now).label.to_string()))
+                .collect();
+            let cursor = self.model.cursor_row().and_then(|i| self.model.rows().get(i)).map(|r| r.id);
+            if let Some(id) = self.typed.key(ch, now, &items, cursor.as_ref()) {
+                self.model.set_cursor(id);
+                if let Some(row) = self.model.cursor_row() {
+                    self.goal = Some(Goal { row, centre: false, tries: 2 });
+                }
+                cx.notify();
+            }
+            return;
+        }
         if m.shift {
             return;
         }
@@ -840,7 +868,12 @@ impl SidebarTree {
             None
         };
         let tag_dot = info.path.parent().and_then(|_| crate::tags::first_color(info.path, cx));
-        let root_drive_icon = (cx.global::<crate::settings::Settings>().windows_file_explorer_theme
+        // Windows' own pictures for the roots: the Explorer look's, or the other look's with its switch on (issue 1211)
+        let windows_icons = {
+            let s = cx.global::<crate::settings::Settings>();
+            s.windows_file_explorer_theme || s.sidebar_windows_icons
+        };
+        let root_drive_icon = (windows_icons
             && matches!(root, Some(RootKind::Fixed | RootKind::Removable | RootKind::Network | RootKind::Optical)))
         .then(|| {
             self.images.update(cx, |images, cx| {
@@ -848,7 +881,7 @@ impl SidebarTree {
             })
         })
         .flatten();
-        let windows_home = cx.global::<crate::settings::Settings>().windows_file_explorer_theme && root == Some(RootKind::Profile);
+        let windows_home = windows_icons && root == Some(RootKind::Profile);
         let icon_color = match root {
             Some(RootKind::Profile) => p.accent,
             Some(_) => p.text_secondary,
@@ -879,6 +912,12 @@ impl SidebarTree {
         let eject_hover = p.pressed;
         h_flex()
             .id(("tree-row", id as usize))
+            // (a folder the screen reader reads by its name, its level and whether its branch is open)
+            .role(Role::TreeItem)
+            .aria_label(info.label.to_string())
+            .aria_level(usize::from(row.depth) + 1)
+            .aria_selected(selected)
+            .when(can_expand, |d| d.aria_expanded(expanded))
             .h(px(ROW_H))
             .w_full()
             .pl(px(pad))
@@ -993,8 +1032,25 @@ impl SidebarTree {
                 }),
             )
             // files and folders dropped here go into this folder, exactly as on any other sidebar row
-            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg).border_1().border_color(drop_border))
+            .drag_over::<ExternalPaths>({
+                let cue_dir = drop_dir.clone();
+                move |s, _, _, cx| s.bg(crate::spring_load::cue(&cue_dir, drop_bg, drop_border, cx)).border_1().border_color(drop_border)
+            })
             .on_drag_move::<ExternalPaths>(crate::folder_view::drop_effect_over(drop_dir.clone()))
+            // files held over a folder of the tree open it, as a click on it does
+            .on_drag_move::<ExternalPaths>({
+                let (tree, dir) = (cx.entity().downgrade(), drop_dir.clone());
+                move |ev, window, cx| {
+                    let open = {
+                        let (tree, dir) = (tree.clone(), dir.clone());
+                        move |_: &mut Window, cx: &mut App| {
+                            let _ = tree.update(cx, |_, cx| cx.emit(TreeEvent::Navigate(dir.clone())));
+                        }
+                    };
+                    let inside = ev.bounds.contains(&ev.event.position);
+                    crate::spring_load::hover(&dir, ev, inside, window, cx, &open);
+                }
+            })
             .on_drop(move |paths: &ExternalPaths, _, cx| drop_files(paths, drop_dir.clone(), cx))
             .into_any_element()
     }
@@ -1060,6 +1116,8 @@ impl Render for SidebarTree {
         .h(px(1.));
         div()
             .id("folder-tree")
+            .role(Role::Tree)
+            .aria_label(t!("Klasörler"))
             .relative()
             .w_full()
             .h(px(n as f32 * ROW_H))
@@ -1118,9 +1176,16 @@ impl Workspace {
         !rail && self.side_tree.view.is_some() && !self.side_tree.in_peek
     }
 
-    /// The folder tree's focus, when the tree is on screen (the setting is on, the sidebar is open and not the rail): a stop of Tab.
+    /// Whether the "Klasörler" section is folded shut with a click on its heading (`Settings::sidebar_folded`): the heading stays,
+    /// the tree is not drawn.
+    pub(super) fn tree_folded(&self, cx: &App) -> bool {
+        cx.global::<crate::settings::Settings>().sidebar_section_folded("folders")
+    }
+
+    /// The folder tree's focus, when the tree is on screen (the setting is on, the sidebar is open and not the rail, the section is
+    /// not folded): a stop of Tab.
     pub(super) fn tree_focus(&self, cx: &App) -> Option<FocusHandle> {
-        (self.sidebar_open && self.shows_tree(self.sidebar_rail)).then(|| self.side_tree.view.as_ref().map(|v| v.read(cx).focus.clone())).flatten()
+        (self.sidebar_open && self.shows_tree(self.sidebar_rail) && !self.tree_folded(cx)).then(|| self.side_tree.view.as_ref().map(|v| v.read(cx).focus.clone())).flatten()
     }
 
     /// The keyboard came to the tree with Tab: see `SidebarTree::keyboard_entered`.
@@ -1165,6 +1230,21 @@ impl Workspace {
             MouseButton::Right,
             cx.listener(|this, _: &MouseDownEvent, window, cx| this.sidebar_own_menu(window, cx)),
         );
+        let folded = self.tree_folded(cx);
+        let heading = self.sidebar_fold(
+            div().px_2().pt_3().pb_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text_tertiary).child(t!("Klasörler")),
+            t!("Klasörler"),
+            "folders",
+            folded,
+            rail,
+            p,
+            cx,
+        );
+        // folded with a click on its heading, as the other sections (issues 351 and 1050), the tree is not drawn and does not follow
+        // the open folder: opened again, it catches up at its first frame
+        if folded {
+            return col.child(heading);
+        }
         let path = match cur {
             Location::Path(p) => Some(p.clone()),
             _ => None,
@@ -1181,7 +1261,7 @@ impl Workspace {
         col.track_scroll(&self.side_tree.scroll).child(
             v_flex()
                 .when(bar, |d| d.pb(px(BAR_H)))
-                .child(div().px_2().pt_3().pb_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text_tertiary).child(t!("Klasörler")))
+                .child(heading)
                 .child(view),
         )
     }
@@ -1192,6 +1272,10 @@ impl Workspace {
     /// scrollbar to scroll to the left ... and I don't know how to reset it"; until then only Shift and the wheel, or a
     /// touchpad, moved it). `right` keeps it clear of the sidebar's own scrollbar.
     pub(super) fn tree_sideways_bar(&self, right: f32, thumb: Hsla, thumb_hover: Hsla, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // (no tree on screen to move sideways while its section is folded)
+        if self.tree_folded(cx) {
+            return None;
+        }
         let view = self.side_tree.view.clone().filter(|_| !self.side_tree.in_peek)?;
         let (x, most, width) = view.read(cx).sideways_state()?;
         let (start, share) = bar_thumb(x, most, width);

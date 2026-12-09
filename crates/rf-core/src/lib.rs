@@ -6,6 +6,7 @@ pub mod entry;
 pub mod format;
 pub mod history;
 pub mod hotkey;
+pub mod media_duration;
 pub mod tr;
 pub mod namefilter;
 pub mod navtree;
@@ -27,7 +28,7 @@ pub mod treemap;
 
 pub use entry::{Entry, EntryKind, attrs};
 pub use history::{History, Location};
-pub use sort::{SortDir, SortKey, SortSpec};
+pub use sort::{SortDir, SortKey, SortSpec, SortThen};
 
 /// Renames an unreadable settings/data file to `<name>.bozuk-<unix secs>` so a later save
 /// cannot silently destroy what the user had (they can fix and restore it). Best effort.

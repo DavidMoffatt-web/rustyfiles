@@ -391,7 +391,10 @@ final class FileRowView: NSTableRowView, NSViewToolTipOwner {
         let box = NSRect(x: 6, y: bounds.minY + inset, width: bounds.width - 6 - (6 + geometry.gutter), height: bounds.height - inset)
         if isSelected && onLens { return }
         if isSelected {
-            Draw.roundedRect(box, radius: Metrics.radiusSmall, fill: p.selection)
+            // among alternating row colours the plain selection fill is about as faint as a
+            // stripe: there it takes a tint of the accent, so the row stands out (issue 1526)
+            let fill = AppSettings.alternatingRows ? p.accent.withAlphaComponent(p.dark ? 0.26 : 0.16) : p.selection
+            Draw.roundedRect(box, radius: Metrics.radiusSmall, fill: fill)
             if isCursor {
                 p.selectionBorder.setStroke()
                 let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: Metrics.radiusSmall, yRadius: Metrics.radiusSmall)
@@ -601,6 +604,19 @@ final class FileTableView: NSTableView, NSServicesMenuRequestor {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let r = row(at: p)
+        list?.cancelClickRename()
+        // a click on the name of the item already selected, alone: a moment later, its rename
+        // (a slow double click, as in Finder and Explorer), unless a second click opens it first
+        // (not when that click opens the item: Files › Open items with a single click)
+        let renameClick = AppSettings.slowClickRename && r >= 0 && event.clickCount == 1 && list?.opensOnSingleClick(row: r) == false && selectedRowIndexes == IndexSet(integer: r)
+            && event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty
+            && window?.isKeyWindow == true && window?.firstResponder === self && nameTextContains(event, row: r)
+        defer {
+            if renameClick, selectedRowIndexes == IndexSet(integer: r), let up = NSApp.currentEvent, up.type == .leftMouseUp,
+                hypot(up.locationInWindow.x - event.locationInWindow.x, up.locationInWindow.y - event.locationInWindow.y) < 4 {
+                list?.scheduleClickRename(row: r)
+            }
+        }
         // a click on a group's header folds or opens the group
         if r >= 0, let rv = rowView(atRow: r, makeIfNecessary: false) as? FileRowView, let title = rv.groupTitle,
             p.y - rect(ofRow: r).minY < GroupMetrics.header
@@ -652,6 +668,14 @@ final class FileTableView: NSTableView, NSServicesMenuRequestor {
             return
         }
         super.mouseDown(with: event)
+    }
+
+    /// Whether the click landed on the item's name itself (not its icon or the empty part of the row).
+    private func nameTextContains(_ event: NSEvent, row r: Int) -> Bool {
+        guard let cell = view(atColumn: 0, row: r, makeIfNecessary: false) as? NameCellView, let f = cell.textField else { return false }
+        let p = f.convert(event.locationInWindow, from: nil)
+        let w = min(f.attributedStringValue.size().width + 6, f.bounds.width)
+        return p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= f.bounds.height
     }
 
     /// A table hands clicks to its cells' controls only; "Calculate size" is a link drawn by
@@ -794,6 +818,15 @@ final class StatusBarView: FlippedView {
 @MainActor
 final class CardView: FlippedView {
     var onLayout: (() -> Void)?
+    var blocksFileInteraction = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        blocksFileInteraction ? nil : super.hitTest(point)
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        blocksFileInteraction ? [] : super.accessibilityChildren()
+    }
     /// Dual pane: this card's pane has the keyboard.
     var isActivePane = false { didSet { if isActivePane != oldValue { needsDisplay = true } } }
 
