@@ -1219,6 +1219,9 @@ pub struct Settings {
     /// once, in a few milliseconds, without walking the disk (`rf_win::everything`). A folder it does not know is walked only with
     /// `calculate_folder_sizes` on, or when its size is asked for by hand.
     pub folder_sizes_everything: bool,
+    /// Disk usage's Duplicates tab leaves out files under this many MB (0: every file that is not empty). 1 MB by default, as agreed
+    /// in issue 1378: small files are many, take long to compare and free little.
+    pub duplicates_min_mb: u32,
     /// Folders show their size on disk (files rounded up to whole clusters) instead of the sum
     /// of their file sizes.
     pub folder_size_on_disk: bool,
@@ -1808,6 +1811,7 @@ impl Default for Settings {
             preview_folder_size_on_request: false,
             folder_sizes_on_network: true,
             folder_sizes_everything: false,
+            duplicates_min_mb: 1,
             folder_size_on_disk: false,
             fast_file_ops: true,
             copy_disk_kinds: Default::default(),

@@ -90,9 +90,12 @@ pub struct Group {
 }
 
 impl Group {
-    /// What removing all but one copy would free.
+    /// What removing all but one copy would free. A copy with other names (hard links) frees nothing when one name goes, as the
+    /// others keep its content: such a copy is the one kept, and it is never counted.
     pub fn wasted(&self) -> u64 {
-        self.size * (self.files.len() as u64).saturating_sub(1)
+        let plain = self.files.iter().filter(|d| d.links.is_empty()).count() as u64;
+        let keep = if plain as usize == self.files.len() { 1 } else { 0 };
+        self.size * plain.saturating_sub(keep)
     }
 }
 
@@ -521,6 +524,20 @@ mod tests {
         assert_eq!(g.wasted(), 100_000);
         assert_eq!(g.files.iter().map(|d| d.links.len()).sum::<usize>(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_copy_with_other_names_frees_nothing() {
+        let d = |p: &str, links: usize| Dup { path: p.into(), modified: 0, links: vec![PathBuf::from("other"); links] };
+        // three plain copies: two can go
+        let g = Group { size: 10, files: vec![d("a", 0), d("b", 0), d("c", 0)] };
+        assert_eq!(g.wasted(), 20);
+        // one of them has another name: it is the one kept, the two plain ones free their size
+        let g = Group { size: 10, files: vec![d("a", 1), d("b", 0), d("c", 0)] };
+        assert_eq!(g.wasted(), 20);
+        // every copy has other names: putting a name away frees nothing
+        let g = Group { size: 10, files: vec![d("a", 1), d("b", 2)] };
+        assert_eq!(g.wasted(), 0);
     }
 
     #[test]
