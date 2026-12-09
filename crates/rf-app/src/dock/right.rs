@@ -60,7 +60,8 @@ pub struct RightIsland {
     /// One of the island's own buttons is held, or dragged to another place.
     status_press: Option<StatusPress>,
     /// The input language of the window in front and how many keyboard layouts the user has (`rf_win::inputlang`; the primary
-    /// monitor's island reads it). The button is there with two layouts or more.
+    /// monitor's island reads it). The button is there with two layouts or more, and the IME's mode while the window in front types
+    /// through an IME.
     lang: rf_win::inputlang::Current,
     /// The own control the pointer rests on, for its tooltip (`own_hover`).
     tip_on: Option<OwnTip>,
@@ -90,10 +91,10 @@ const STATUS_POLL: Duration = Duration::from_millis(16);
 /// How often the removable drives are looked at (off the UI thread: a few system calls).
 const DRIVES_EVERY: Duration = Duration::from_secs(3);
 
-/// How often the input language of the window in front is looked at while the user has more than one keyboard layout (off the UI
-/// thread: three system calls; the island hears of it only when it changed).
+/// How often the input language of the window in front is looked at while its button is shown (off the UI thread: three system
+/// calls, and two short questions to the IME with a Japanese, Chinese or Korean layout; the island hears of it only when it changed).
 const LANG_EVERY: Duration = Duration::from_millis(350);
-/// The same with one layout: only whether a second one was added.
+/// The same with one layout without an IME: only whether a second one was added.
 const LANG_IDLE: Duration = Duration::from_secs(5);
 /// The longest the worker looks without telling the island anything (the island may be gone: then the looking ends).
 const LANG_ROUND: Duration = Duration::from_secs(10);
@@ -125,15 +126,18 @@ impl RightIsland {
                     let now = cx
                         .background_executor()
                         .spawn(async move {
-                            let began = std::time::Instant::now();
+                            let (began, mut empty) = (std::time::Instant::now(), 0);
                             loop {
-                                let now = read_language();
-                                // (no window in front for a moment is not a change of language)
-                                let same = now.layouts == prev.layouts && (now.code == prev.code || now.code.is_empty());
+                                let mut now = read_language();
+                                // (no window in front for a moment, as between two windows, is not a change of language; for two
+                                // readings in a row it is the desktop, and the IME's mode becomes a cross, as on Windows' taskbar)
+                                empty = if now.no_window { empty + 1 } else { 0 };
+                                now.no_window = empty >= 2;
+                                let same = now.no_window == prev.no_window && now.layouts == prev.layouts && now.has_ime == prev.has_ime && ((now.code == prev.code && now.ime == prev.ime && now.mode == prev.mode && now.ime_layout == prev.ime_layout) || now.code.is_empty());
                                 if !same || began.elapsed() >= LANG_ROUND {
                                     return now;
                                 }
-                                timers.timer(if now.layouts >= 2 { LANG_EVERY } else { LANG_IDLE }).await;
+                                timers.timer(if now.shown() { LANG_EVERY } else { LANG_IDLE }).await;
                             }
                         })
                         .await;
@@ -176,13 +180,33 @@ impl RightIsland {
     /// The input language was read: the button follows it. A reading without a window in front keeps the name that was shown.
     /// Returns what the island now holds.
     fn set_language(&mut self, mut now: rf_win::inputlang::Current, cx: &mut Context<Self>) -> rf_win::inputlang::Current {
-        if now.code.is_empty() && now.layouts >= 2 {
+        if now.code.is_empty() && now.shown() {
             now.code = self.lang.code.clone();
+            now.ime = self.lang.ime.clone();
+            now.mode = self.lang.mode;
+            now.ime_layout = self.lang.ime_layout;
+            // (the desktop in front with an IME in use: nothing to type in, the mode is a cross (`ime_off`), and the window's mode is
+            // not kept. A reading that has not seen the desktop twice yet, as the first of the worker's next round, keeps it.)
+            now.no_window |= self.lang.no_window;
+            if now.no_window && now.ime_layout {
+                (now.ime, now.mode) = (String::new(), None);
+            }
         }
         if now != self.lang {
             self.lang = now;
             // (the button comes and goes with the second layout: the island's width follows, as with the drives)
             self.drives_changed(cx);
+            // The tip over the IME's mode says the new mode at once, as the volume's says its new level: the mode also changes while
+            // the pointer rests on it (the IME's key, or the desktop clicked), and the tip kept the old name. Only the text of a tip
+            // already shown, and only with the pointer on the button: the island is not always told the pointer left (`tip_on` may
+            // be stale), and a tip opened from here then stood where the pointer was not. After this update, not inside it (issue
+            // 193: showing the tip reads this island).
+            if self.tip_on == Some(OwnTip::Status(Status::ImeMode))
+                && let Some(anchor) = self.own_anchor(OwnTip::Status(Status::ImeMode), cx)
+                && geo::cursor().is_some_and(|(x, y)| anchor.rect.contains(x, y))
+            {
+                cx.defer(move |cx| super::tray_tip::update(Some(anchor), cx));
+            }
         }
         self.lang.clone()
     }
@@ -204,18 +228,37 @@ impl RightIsland {
         }
     }
 
+    /// A click on the IME's mode: what a click on Windows' own symbol does, a Japanese IME on or off (あ/A), a Chinese or Korean one
+    /// between its letters and Latin ones (中/英, 가/A; `rf_win::inputlang::toggled`). The IME is asked with a short time limit: on a
+    /// worker, and the island shows what it reads after.
+    fn toggle_ime(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let now = cx.background_executor().spawn(async { (rf_win::inputlang::toggle_foreground_ime(), read_language()) }).await;
+            if !now.0 {
+                log::info!("dock: the IME was not turned on or off (no window in front, no IME, or it did not answer)");
+            }
+            let _ = this.update(cx, |me, cx| me.set_language(now.1, cx));
+        })
+        .detach();
+    }
+
     /// The island's own buttons to draw now, in the user's order and without the ones the user hid (the settings `dock_status_order`
-    /// and `dock_status_hidden`; `status_order::shown`). Safe removal is among them only while there is something to remove. They are
-    /// the primary monitor's: a secondary monitor's island has none.
+    /// and `dock_status_hidden`; `status_order::drawn`: the IME's mode with the input language). Safe removal is among them only while
+    /// there is something to remove. They are the primary monitor's: a secondary monitor's island has none.
     fn status_buttons(&self, cx: &App) -> Vec<Status> {
         if !self.mon.is_home() {
             return Vec::new();
         }
-        let (removable, languages) = (!super::eject_view::drives(cx).is_empty(), self.lang.layouts >= 2);
+        let (removable, languages, mode) = (!super::eject_view::drives(cx).is_empty(), self.lang.languages(), !self.lang.ime.is_empty() || self.ime_off());
         match cx.try_global::<crate::settings::Settings>() {
-            Some(s) => status_order::shown(&s.dock_status_order, &s.dock_status_hidden, removable, languages, super::sysstate::has_battery(cx)),
-            None => status_order::shown(&[], &[], removable, languages, super::sysstate::has_battery(cx)),
+            Some(s) => status_order::drawn(&s.dock_status_order, &s.dock_status_hidden, removable, languages, mode, super::sysstate::has_battery(cx)),
+            None => status_order::drawn(&[], &[], removable, languages, mode, super::sysstate::has_battery(cx)),
         }
+    }
+
+    /// Nothing can be typed in while an IME is in use (the desktop in front): the IME's mode is a cross, as on Windows' taskbar.
+    fn ime_off(&self) -> bool {
+        self.lang.no_window && self.lang.ime_layout
     }
 
     /// The drives were read (by this island's own look every few seconds): kept where the panel reads them too, and when they
@@ -313,6 +356,8 @@ impl RightIsland {
                 } else if self.status_hit(sp.which, cursor, cx) {
                     if sp.which == Status::Language {
                         self.switch_language(cx);
+                    } else if sp.which == Status::ImeMode {
+                        self.toggle_ime(cx);
                     } else {
                         run_status(sp.which, cx);
                     }
@@ -398,9 +443,20 @@ impl RightIsland {
             spot
         };
         let Some((x, _)) = geo::cursor() else { return };
-        let offered = if self.mon.is_home() { super::island_menu::offered(self.lang.layouts >= 2, super::sysstate::has_battery(cx)) } else { Vec::new() };
+        let offered = if self.mon.is_home() { super::island_menu::offered(self.lang.shown(), super::sysstate::has_battery(cx)) } else { Vec::new() };
         let tray = self.mon.is_home() && super::tray_strip::shape(cx).is_some();
-        super::island_menu::open(super::island_menu::MenuRequest { kind: Kind::Right, spot, mon: self.mon, offered, tray, anchor_x: x as f32, glass: self.glass.clone() }, cx);
+        let req = super::island_menu::MenuRequest { kind: Kind::Right, spot, mon: self.mon, offered, tray, anchor_x: x as f32, glass: self.glass.clone(), ime: None };
+        // The IME's mode: its menu has the IME's modes first, as Windows' own does. The window that types and its mode are read now,
+        // before the menu takes the keyboard; the IME is asked with a short time limit, so on a worker, and the menu opens after.
+        if spot == super::island_menu::Spot::Status(Status::ImeMode) {
+            cx.spawn(async move |_, cx| {
+                let target = cx.background_executor().spawn(async { rf_win::inputlang::japanese_ime_of_foreground() }).await;
+                cx.update(|cx| super::island_menu::open(super::island_menu::MenuRequest { ime: Some(super::island_menu::ImeMenu { target }), ..req }, cx));
+            })
+            .detach();
+            return;
+        }
+        super::island_menu::open(req, cx);
     }
 
     /// A left press at `at`: the second of a double click on the empty glass shows the desktop (again: brings the windows back), as
@@ -497,6 +553,10 @@ impl RightIsland {
                     Status::Battery => super::sysstate::battery_tip(cx),
                     // (the volume says its level, as Windows' own symbol does: issue 147, "the Volume % when changing the volume")
                     Status::Volume => volume_tip(rf_win::sysstatus::audio::snapshot().filter(|a| a.available).map(|a| (a.volume, a.muted))),
+                    // (the IME's mode by its name, as Windows' own symbol says it; the symbol itself for an IME whose modes have no
+                    // name here)
+                    Status::ImeMode if self.ime_off() => crate::t!("IME devre dışı").to_string(),
+                    Status::ImeMode => self.lang.mode.map_or_else(|| self.lang.ime.clone(), |m| super::island_menu::mode_name(m).to_string()),
                     _ => super::status_card::name(s).to_string(),
                 },
             ),
@@ -539,7 +599,8 @@ fn run_status(which: Status, cx: &mut App) {
     match which {
         Status::Eject => super::panel::toggle_eject(cx),
         Status::Security => super::panel_parts::open_uri("windowsdefender:"),
-        Status::Language => {}
+        // (the island's own: `RightIsland::switch_language`, `RightIsland::toggle_ime`)
+        Status::Language | Status::ImeMode => {}
         Status::Network | Status::Volume | Status::Battery => open_controls(cx),
     }
 }
@@ -602,20 +663,22 @@ fn battery_button(cx: &App, pal: Palette, k: f32) -> gpui::AnyElement {
 /// to switch to).
 fn read_language() -> rf_win::inputlang::Current {
     match std::env::var("RUSTYFILES_DOCK_LANG") {
-        Ok(code) if !code.trim().is_empty() => rf_win::inputlang::Current { layouts: 2, code: rf_win::inputlang::short_code(&code, "") },
+        Ok(code) if !code.trim().is_empty() => rf_win::inputlang::Current { layouts: 2, code: rf_win::inputlang::short_code(&code, ""), ..Default::default() },
         _ => rf_win::inputlang::current(),
     }
 }
 
 /// The input-language button: the language's short name ("TUR", "ENG") in a button of the others' size, as Windows' taskbar writes it.
+/// The IME's mode button is the same with the IME's symbol ("あ", "A", "中"), larger, as Windows' does (`id` tells them apart).
 /// Before the first reading with a window in front there is no name yet: the symbol stands in.
-fn lang_button(code: &str, pal: Palette, k: f32) -> gpui::AnyElement {
+fn lang_button(id: &'static str, code: &str, pal: Palette, k: f32) -> gpui::AnyElement {
     if code.is_empty() {
-        return icon_button("dock-language", L::Languages, pal, k).into_any_element();
+        return icon_button(id, L::Languages, pal, k).into_any_element();
     }
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    let (size, line) = if code.chars().count() == 1 { (14., 18.) } else { (11., 14.) };
     div()
-        .id("dock-language")
+        .id(id)
         .size(px(plan::BUTTON * k))
         .flex()
         .items_center()
@@ -624,11 +687,9 @@ fn lang_button(code: &str, pal: Palette, k: f32) -> gpui::AnyElement {
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
-        .text_size(px(11. * k))
-        .line_height(px(14. * k))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(pal.text().hsla())
-        .child(SharedString::from(code.to_string()))
+        .child(div().text_size(px(size * k)).line_height(px(line * k)).child(SharedString::from(code.to_string())))
         .into_any_element()
 }
 
@@ -855,7 +916,10 @@ impl Render for RightIsland {
                 let button = match which {
                     Status::Eject => icon_button("dock-eject", L::Eject, pal, k).into_any_element(),
                     Status::Security => icon_button("dock-security", L::ShieldCheck, pal, k).into_any_element(),
-                    Status::Language => lang_button(&self.lang.code, pal, k),
+                    Status::Language => lang_button("dock-language", &self.lang.code, pal, k),
+                    // (nothing to type in: a cross drawn as the other symbols are, as Windows' taskbar draws its own, not the letter)
+                    Status::ImeMode if self.ime_off() => icon_button("dock-ime-mode", L::X, pal, k).into_any_element(),
+                    Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, k),
                     Status::Network => icon_button("dock-network", network_icon, pal, k).into_any_element(),
                     Status::Volume => icon_button("dock-volume", volume_icon, pal, k).into_any_element(),
                     Status::Battery => battery_button(cx, pal, k),

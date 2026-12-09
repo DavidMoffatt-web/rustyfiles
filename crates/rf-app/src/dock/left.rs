@@ -185,6 +185,7 @@ impl LeftIsland {
                 tray: false,
                 anchor_x: x as f32,
                 glass: self.glass.clone(),
+                ime: None,
             },
             cx,
         );

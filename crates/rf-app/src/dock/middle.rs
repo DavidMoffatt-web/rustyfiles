@@ -844,6 +844,7 @@ impl MiddleIsland {
                     tray: false,
                     anchor_x,
                     glass: self.glass.clone(),
+                    ime: None,
                 },
                 cx,
             );
@@ -879,6 +880,7 @@ impl MiddleIsland {
                     tray: false,
                     anchor_x: x as f32,
                     glass: me.glass.clone(),
+                    ime: None,
                 },
                 cx,
             );
