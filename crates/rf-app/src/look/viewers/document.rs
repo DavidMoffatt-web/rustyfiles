@@ -30,7 +30,8 @@ impl Render for DocView {
         let page = div().id("dl-doc-scroll").size_full().overflow_y_scroll().bg(p.content_bg).text_color(p.text).px_8().py_6();
         match (&self.doc, &self.text) {
             (Some(Err(e)), _) => div().size_full().p_4().text_color(p.danger).child(crate::i18n::td(e)).into_any_element(),
-            (_, Some(text)) => page.child(TextView::new(text).selectable(true)).into_any_element(),
+            // (a document comes as Markdown: its right-to-left paragraphs are drawn by `rtl_markdown`, as a Markdown file's)
+            (_, Some(text)) => page.child(TextView::new(text).selectable(true).markdown_extensions(super::rtl_markdown::extensions())).into_any_element(),
             _ => div().size_full().p_6().text_sm().text_color(p.text_secondary).child(t!("Açılıyor…")).into_any_element(),
         }
     }

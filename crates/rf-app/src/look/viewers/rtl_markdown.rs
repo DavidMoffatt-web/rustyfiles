@@ -1,0 +1,785 @@
+//! Right-to-left paragraphs, headings and lists of a Markdown text (Hebrew, Arabic, Persian), drawn by rustyfiles instead of
+//! the toolkit's text view.
+//!
+//! WHY: the toolkit lays every paragraph out with a left-to-right base direction and left alignment, so a Hebrew sentence ended
+//! with its full stop, brackets and numbers on the wrong side; and it wraps a paragraph by walking the glyphs in the order they
+//! are drawn (gpui-pre's `compute_wrap_boundaries`), which for a right-to-left run is the reverse of the reading order: a long
+//! Hebrew list item came out as an empty row and a stray letter. The toolkit's Markdown view takes plugins for whole blocks, so
+//! a paragraph, heading or list whose first strong letter is right-to-left (Unicode's rule for a paragraph, as in the text
+//! viewer) becomes a block of ours: its text is cut into rows here, in reading order, and each row is laid out between RLE and
+//! PDF and drawn against the right edge. Everything else stays with the toolkit.
+//!
+//! Such a block is selected whole (the toolkit selects a plugin's block once a drag crosses it, and with Ctrl+A), and copying
+//! gives its plain text, without the invisible direction marks.
+
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
+
+use gpui_kit::component::text::{MarkdownExtensions, MarkdownNode, MarkdownParseContext, markdown_ast as md};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use unicode_segmentation::UnicodeSegmentation;
+
+/// The name of our blocks for the toolkit.
+const NAME: &str = "rf-rtl";
+/// Right-to-left embedding (RLE) and its end (PDF): the text between them is laid out right to left. Not the isolate pair: the
+/// text layout leaves the base direction left to right with that (see the text viewer).
+const RLE: &str = "\u{202B}";
+const PDF: &str = "\u{202C}";
+/// The list markers by depth, as the toolkit draws them.
+const BULLETS: [&str; 5] = ["•", "◦", "▪", "‣", "⁃"];
+
+/// How a piece of text is marked in the Markdown source.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct Marks {
+    bold: bool,
+    italic: bool,
+    strike: bool,
+    code: bool,
+    /// The number of the link (in [`Rich::links`]) the piece belongs to.
+    link: Option<usize>,
+}
+
+/// The text of a paragraph or heading with its marks: `spans` cover `text` from start to end, in order; a hard line break is a
+/// `\n` in `text`.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub(crate) struct Rich {
+    text: String,
+    spans: Vec<(Range<usize>, Marks)>,
+    links: Vec<String>,
+}
+
+impl Rich {
+    fn push(&mut self, s: &str, marks: Marks) {
+        if s.is_empty() {
+            return;
+        }
+        let start = self.text.len();
+        self.text.push_str(s);
+        match self.spans.last_mut() {
+            Some((r, m)) if *m == marks && r.end == start => r.end = self.text.len(),
+            _ => self.spans.push((start..self.text.len(), marks)),
+        }
+    }
+
+    /// The text of the inline nodes of a paragraph or heading.
+    fn of(nodes: &[md::Node]) -> Self {
+        let mut rich = Rich::default();
+        rich.walk(nodes, Marks::default());
+        // (the spaces around a hard break and at the ends would stand at a row's edge)
+        let trimmed = rich.text.trim_end().len();
+        rich.text.truncate(trimmed);
+        rich.spans.retain_mut(|(r, _)| {
+            r.end = r.end.min(trimmed);
+            r.start < r.end
+        });
+        rich
+    }
+
+    fn walk(&mut self, nodes: &[md::Node], marks: Marks) {
+        for node in nodes {
+            match node {
+                // a soft line break inside a paragraph reads as a space, as the toolkit draws it
+                md::Node::Text(t) => self.push(&t.value.replace(['\r', '\n'], " "), marks),
+                md::Node::Strong(s) => self.walk(&s.children, Marks { bold: true, ..marks }),
+                md::Node::Emphasis(e) => self.walk(&e.children, Marks { italic: true, ..marks }),
+                md::Node::Delete(d) => self.walk(&d.children, Marks { strike: true, ..marks }),
+                md::Node::InlineCode(c) => self.push(&c.value, Marks { code: true, ..marks }),
+                md::Node::InlineMath(m) => self.push(&m.value, Marks { code: true, ..marks }),
+                md::Node::Link(l) => {
+                    let k = self.links.len();
+                    self.links.push(l.url.clone());
+                    self.walk(&l.children, Marks { link: Some(k), ..marks });
+                }
+                md::Node::Image(i) => self.push(&i.alt, marks),
+                md::Node::ImageReference(i) => self.push(&i.alt, marks),
+                md::Node::Break(_) => self.push("\n", marks),
+                md::Node::FootnoteReference(f) => self.push(&format!("[{}]", f.label.as_deref().unwrap_or(&f.identifier)), marks),
+                // a tag inside the text (`<sub>`, `<br>`) is left out; its text, if any, comes as text nodes of its own
+                md::Node::Html(_) => {}
+                other => {
+                    if let Some(children) = other.children() {
+                        self.walk(children, marks);
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_rtl(&self) -> bool {
+        crate::rtl::first_strong_is_rtl(&self.text)
+    }
+}
+
+/// One of our blocks.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Block {
+    Para(Arc<Rich>),
+    /// `first`: nothing stands above it, so it takes no gap above.
+    Heading { level: u8, text: Arc<Rich>, first: bool },
+    List(List),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct List {
+    ordered: bool,
+    start: Option<u32>,
+    depth: usize,
+    items: Vec<Item>,
+}
+
+/// A list item: its paragraphs and the lists inside it.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Item {
+    checked: Option<bool>,
+    blocks: Vec<Block>,
+}
+
+impl List {
+    /// A list we can draw: its items hold only paragraphs and lists. Anything else in it (a code block, a quote, a table) leaves
+    /// the list to the toolkit, its right-to-left paragraphs still ours.
+    fn of(list: &md::List, depth: usize) -> Option<Self> {
+        let mut items = Vec::with_capacity(list.children.len());
+        for item in &list.children {
+            let md::Node::ListItem(item) = item else { return None };
+            let mut blocks = Vec::with_capacity(item.children.len());
+            for child in &item.children {
+                blocks.push(match child {
+                    md::Node::Paragraph(p) => Block::Para(Arc::new(Rich::of(&p.children))),
+                    md::Node::List(l) => Block::List(List::of(l, depth + 1)?),
+                    _ => return None,
+                });
+            }
+            items.push(Item { checked: item.checked, blocks });
+        }
+        Some(List { ordered: list.ordered, start: list.start, depth, items })
+    }
+
+    /// Whether the list reads right to left: its first item's text does.
+    fn is_rtl(&self) -> bool {
+        match self.items.first().and_then(|i| i.blocks.first()) {
+            Some(Block::Para(r)) => r.is_rtl(),
+            Some(Block::List(l)) => l.is_rtl(),
+            _ => false,
+        }
+    }
+
+    /// The marker of item `ix`, as the toolkit makes it: a number (a letter in a nested list) or a bullet by depth.
+    fn marker(&self, ix: usize) -> String {
+        if let Some(checked) = self.items[ix].checked {
+            return if checked { "☑" } else { "☐" }.to_string();
+        }
+        if !self.ordered {
+            return BULLETS[self.depth.min(BULLETS.len() - 1)].to_string();
+        }
+        let n = self.start.unwrap_or(1).saturating_add(ix as u32);
+        let label = if self.depth == 0 || self.start == Some(0) {
+            n.to_string()
+        } else {
+            let first = if self.depth == 1 { b'A' } else { b'a' };
+            let (mut rest, mut letters) = (n, Vec::new());
+            while rest > 0 {
+                rest -= 1;
+                letters.push((first + (rest % 26) as u8) as char);
+                rest /= 26;
+            }
+            letters.into_iter().rev().collect()
+        };
+        // (laid out right to left: the full stop stands left of the number, as a Hebrew reader expects)
+        format!("{RLE}{label}.{PDF}")
+    }
+}
+
+impl Block {
+    /// The text that copying the block gives: its paragraphs line by line, no marks.
+    fn plain(&self) -> String {
+        let mut out = String::new();
+        self.plain_into(&mut out);
+        out.truncate(out.trim_end_matches('\n').len());
+        out
+    }
+
+    fn plain_into(&self, out: &mut String) {
+        match self {
+            Block::Para(r) | Block::Heading { text: r, .. } => {
+                out.push_str(&r.text);
+                out.push('\n');
+            }
+            Block::List(l) => l.items.iter().flat_map(|i| &i.blocks).for_each(|b| b.plain_into(out)),
+        }
+    }
+}
+
+/// The block of ours a Markdown node becomes, if it reads right to left.
+pub(crate) fn block_of(node: &md::Node, source_before: &str) -> Option<Block> {
+    match node {
+        md::Node::Paragraph(p) => Some(Rich::of(&p.children)).filter(Rich::is_rtl).map(|r| Block::Para(Arc::new(r))),
+        md::Node::Heading(h) => Some(Rich::of(&h.children))
+            .filter(Rich::is_rtl)
+            .map(|r| Block::Heading { level: h.depth, text: Arc::new(r), first: source_before.trim().is_empty() }),
+        md::Node::List(l) => List::of(l, 0).filter(List::is_rtl).map(Block::List),
+        _ => None,
+    }
+}
+
+fn parse(node: &md::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+    let start = node.position().map(|p| p.start.offset).unwrap_or(0);
+    let before = if cx.offset() == 0 { cx.source().get(..start).unwrap_or("") } else { "x" };
+    let block = block_of(node, before)?;
+    let plain = block.plain();
+    Some(MarkdownNode::new(NAME, block).text(plain).markdown(cx.node_source(node).unwrap_or_default().to_string()))
+}
+
+/// The Markdown view's plugin for right-to-left blocks. One set for the whole app: the toolkit keeps a parsed text as long as
+/// the plugin set it was parsed with is the same one (the parser revision is any fixed number: it tells the toolkit that our
+/// parser does not change from frame to frame, so the text is not parsed again each time it is drawn).
+pub(crate) fn extensions() -> MarkdownExtensions {
+    static EXT: LazyLock<MarkdownExtensions> =
+        LazyLock::new(|| MarkdownExtensions::default().parser_revision(0x52_544c).block_parser(parse).block_renderer(NAME, render));
+    EXT.clone()
+}
+
+/// The colours the toolkit draws rich text with (from the same theme).
+#[derive(Clone, Copy)]
+struct Colors {
+    text: Hsla,
+    link: Hsla,
+    muted: Hsla,
+    code_bg: Hsla,
+}
+
+fn render(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
+    let Some(block) = node.data::<Block>() else { return div().into_any_element() };
+    let theme = cx.global::<gpui_kit::component::Theme>();
+    let colors = Colors { text: window.text_style().color, link: theme.link, muted: theme.muted_foreground, code_bg: theme.accent };
+    render_block(block, colors, window)
+}
+
+fn render_block(block: &Block, colors: Colors, window: &mut Window) -> AnyElement {
+    let body = window.text_style().font_size.to_pixels(window.rem_size());
+    match block {
+        Block::Para(r) => RtlText::new(r.clone(), colors).into_any_element(),
+        Block::Heading { level, text, first } => {
+            // the toolkit's heading sizes and gaps (gpui-base's `heading_metrics`): every level semibold, sizes stepping down
+            let (scale, line_height, gap) = match level {
+                1 => (1.8, 1.25, 1.1),
+                2 => (4. / 3., 1.35, 1.6),
+                3 => (17. / 15., 1.35, 1.4),
+                4 => (1., 1.35, 1.4),
+                5 => (14. / 15., 1.35, 1.4),
+                _ => (13. / 15., 1.35, 1.4),
+            };
+            let size = body * scale;
+            // (the block above already leaves a paragraph's gap; the toolkit leaves a paragraph's gap below our block)
+            let top = if *first { px(0.) } else { (size * gap - rems(0.75).to_pixels(window.rem_size())).max(px(0.)) };
+            div()
+                .w_full()
+                .pt(top)
+                .text_size(size)
+                .line_height(relative(line_height))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(*level >= 6, |d| d.text_color(colors.muted))
+                .child(RtlText::new(text.clone(), colors))
+                .into_any_element()
+        }
+        Block::List(list) => {
+            let indent = body * 1.4;
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(list.items.iter().enumerate().map(|(ix, item)| {
+                    // the marker hangs at the right, in a column of its own, the way the toolkit hangs it at the left
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row_reverse()
+                        .items_start()
+                        .when(ix > 0, |d| d.pt(body * 0.25))
+                        .child(div().flex_none().min_w(indent).pl(indent * 0.3).text_color(colors.muted).child(list.marker(ix)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .when(item.checked == Some(true), |d| d.text_color(colors.muted))
+                                .children(item.blocks.iter().map(|b| render_block(b, colors, window))),
+                        )
+                }))
+                .into_any_element()
+        }
+    }
+}
+
+/// The rows of `text` for a width of `max`, in reading order: each hard line (`\n`) starts a row, and a row ends after the last
+/// word that fits (a word wider than a row is cut between letters). `width` measures a piece of the text. A row leaves out the
+/// spaces it ends with, which would stand at its left edge.
+pub(crate) fn cut_rows(text: &str, max: f32, width: impl Fn(Range<usize>) -> f32) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let trim = |r: Range<usize>| r.start..r.start + text[r].trim_end().len();
+    let mut line_start = 0;
+    for line in text.split('\n') {
+        let line_end = line_start + line.len();
+        // the words of the line, each with the spaces after it
+        let mut words = Vec::new();
+        let mut word_start = line_start;
+        let mut prev_space = false;
+        for (k, c) in line.char_indices() {
+            let at = line_start + k;
+            if prev_space && !c.is_whitespace() {
+                words.push(word_start..at);
+                word_start = at;
+            }
+            prev_space = c.is_whitespace();
+        }
+        words.push(word_start..line_end);
+        let (mut row_start, mut used) = (line_start, 0.0f32);
+        for word in words {
+            let bare = trim(word.clone());
+            let bare_w = width(bare.clone());
+            if used > 0.0 && used + bare_w > max {
+                rows.push(trim(row_start..word.start));
+                (row_start, used) = (word.start, 0.0);
+            }
+            if used == 0.0 && bare_w > max {
+                // a word wider than the row: as many letters as fit, row after row
+                let mut piece_start = word.start;
+                let mut last_fit = piece_start;
+                for (k, g) in text[bare.clone()].grapheme_indices(true) {
+                    let end = bare.start + k + g.len();
+                    if width(piece_start..end) > max && last_fit > piece_start {
+                        rows.push(piece_start..last_fit);
+                        piece_start = last_fit;
+                    }
+                    last_fit = end;
+                }
+                row_start = piece_start;
+                used = width(piece_start..word.end).max(f32::MIN_POSITIVE);
+                continue;
+            }
+            used += width(word.clone()).max(f32::MIN_POSITIVE);
+        }
+        rows.push(trim(row_start..line_end));
+        line_start = line_end + 1;
+    }
+    rows
+}
+
+/// The text runs of piece `range` of a rich text: its marks as fonts and colours, starting from the surrounding text style.
+/// `embed`: the piece is laid out between RLE and PDF, whose bytes the first and last runs take in.
+fn runs(rich: &Rich, range: Range<usize>, base: &TextRun, colors: Colors, embed: bool) -> Vec<TextRun> {
+    let mut out: Vec<TextRun> = Vec::new();
+    for (r, m) in &rich.spans {
+        let (start, end) = (r.start.max(range.start), r.end.min(range.end));
+        if start >= end {
+            continue;
+        }
+        let mut font = base.font.clone();
+        if m.bold {
+            font.weight = FontWeight::BOLD;
+        }
+        if m.italic {
+            font.style = FontStyle::Italic;
+        }
+        out.push(TextRun {
+            len: end - start,
+            font,
+            color: if m.link.is_some() { colors.link } else { base.color },
+            // (a link's underline, a code piece's background and a strikethrough are painted by `RtlText` itself: the toolkit
+            // paints them by walking the glyphs left to right, and inside a right-to-left row an underline came out as a dot
+            // beside the link, as in the text viewer, and a background not at all)
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    if out.is_empty() {
+        out.push(TextRun { len: 0, ..base.clone() });
+    }
+    if embed {
+        out[0].len += RLE.len();
+        if let Some(last) = out.last_mut() {
+            last.len += PDF.len();
+        }
+    }
+    out
+}
+
+// The links clicked in our blocks: the link pressed (by the address of its text and its number), so that the release opens it
+// only if it comes on the same link. One interface thread, one mouse.
+thread_local! {
+    static PRESSED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+}
+
+struct Row {
+    /// The row's piece of the text.
+    range: Range<usize>,
+    line: ShapedLine,
+    /// The bytes the shaped text has before the piece: the RLE, if it is laid out right to left.
+    shift: usize,
+}
+
+impl Row {
+    /// The glyphs of the row by their place from its left edge: (the byte of the text the glyph is for, its place), left to right.
+    fn glyphs(&self) -> Vec<(usize, f32)> {
+        let mut g: Vec<(usize, f32)> = self.line.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, f32::from(g.position.x))).collect();
+        g.sort_by(|a, b| a.1.total_cmp(&b.1));
+        g
+    }
+}
+
+/// Where the letters of `range` (bytes of a shaped row) stand, from the row's left edge: one piece for each run of them that
+/// stands side by side (a right-to-left run puts them right to left, and a mixed one can split them). `glyphs` come left to
+/// right (see [`Row::glyphs`]); a glyph ends where the next one starts, the last one at the row's end.
+pub(crate) fn pieces_x(glyphs: &[(usize, f32)], row_width: f32, range: Range<usize>) -> Vec<Range<f32>> {
+    let mut out: Vec<Range<f32>> = Vec::new();
+    let mut open = false;
+    for (k, &(index, x)) in glyphs.iter().enumerate() {
+        let right = glyphs.get(k + 1).map_or(row_width, |g| g.1);
+        if !range.contains(&index) {
+            open = false;
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if open => last.end = last.end.max(right),
+            _ => out.push(x..right),
+        }
+        open = true;
+    }
+    out
+}
+
+#[derive(Default)]
+struct Laid {
+    width: Option<Pixels>,
+    rows: Vec<Row>,
+    line_height: Pixels,
+}
+
+/// A paragraph of ours: cut into rows in reading order and drawn against the right edge.
+struct RtlText {
+    rich: Arc<Rich>,
+    colors: Colors,
+    laid: Rc<RefCell<Laid>>,
+    /// The surrounding text style, font size and line height, once laid out.
+    shaping: Option<(TextRun, Pixels, Pixels)>,
+    hitbox: Option<Hitbox>,
+}
+
+impl RtlText {
+    fn new(rich: Arc<Rich>, colors: Colors) -> Self {
+        Self { rich, colors, laid: Rc::default(), shaping: None, hitbox: None }
+    }
+}
+
+impl IntoElement for RtlText {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+/// A paragraph cut into rows for `width` (unwrapped without one) and laid out row by row.
+fn lay_out(rich: &Rich, base: &TextRun, colors: Colors, font_size: Pixels, line_height: Pixels, width: Option<Pixels>, window: &Window) -> Laid {
+    let text_system = window.text_system().clone();
+    let shape = |range: Range<usize>, embed: bool| {
+        let piece = if embed { format!("{RLE}{}{PDF}", &rich.text[range.clone()]) } else { rich.text[range.clone()].to_string() };
+        text_system.shape_line(piece.into(), font_size, &runs(rich, range, base, colors, embed), None)
+    };
+    let ranges = cut_rows(&rich.text, width.map_or(f32::MAX, f32::from), |r| f32::from(shape(r, false).width()));
+    // (a paragraph of ours reads right to left; a left-to-right one is a list item's, and keeps its own direction)
+    let embed = rich.is_rtl();
+    let shift = if embed { RLE.len() } else { 0 };
+    let rows = ranges.into_iter().map(|r| Row { line: shape(r.clone(), embed), range: r, shift }).collect();
+    Laid { width, rows, line_height }
+}
+
+/// The text of the link under `pos`, if any.
+fn link_at(rich: &Rich, laid: &Laid, bounds: Bounds<Pixels>, pos: Point<Pixels>) -> Option<usize> {
+    if !bounds.contains(&pos) || laid.line_height <= px(0.) {
+        return None;
+    }
+    let row = laid.rows.get(((pos.y - bounds.top()) / laid.line_height).floor() as usize)?;
+    // the row is drawn against the right edge; a glyph's place is its left edge, so the glyph under the pointer is the rightmost
+    // one that starts left of it (in a right-to-left row the glyphs do not come in the text's order)
+    let left = bounds.right() - row.line.width();
+    let x = pos.x - left;
+    if x < px(0.) || x > row.line.width() {
+        return None;
+    }
+    let glyph = row.line.runs.iter().flat_map(|r| &r.glyphs).filter(|g| g.position.x <= x).max_by(|a, b| a.position.x.partial_cmp(&b.position.x).unwrap())?;
+    let at = (row.range.start + glyph.index).checked_sub(row.shift)?;
+    rich.spans.iter().find(|(r, _)| r.contains(&at)).and_then(|(_, m)| m.link)
+}
+
+impl Element for RtlText {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, ()) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = window.pixel_snap(style.line_height.to_pixels(font_size.into(), window.rem_size()));
+        let base = style.to_run(0);
+        let (rich, laid, colors, run) = (self.rich.clone(), self.laid.clone(), self.colors, base.clone());
+        let mut layout_style = Style::default();
+        layout_style.size.width = relative(1.).into();
+        let id = window.request_measured_layout(layout_style, move |known, available, window, _| {
+            let width = known.width.or(match available.width {
+                AvailableSpace::Definite(w) => Some(w),
+                _ => None,
+            });
+            if laid.borrow().as_ref_if(width).is_none() {
+                *laid.borrow_mut() = lay_out(&rich, &run, colors, font_size, line_height, width, window);
+            }
+            let l = laid.borrow();
+            size(width.unwrap_or_else(|| l.widest()), line_height * l.rows.len().max(1) as f32)
+        });
+        self.shaping = Some((base, font_size, line_height));
+        (id, ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, _: &mut App) {
+        // (the layout may have asked last for the text's width unwrapped, or another width than it gave: cut it for the real one)
+        if let Some((base, font_size, line_height)) = &self.shaping
+            && self.laid.borrow().as_ref_if(Some(bounds.size.width)).is_none()
+        {
+            let l = lay_out(&self.rich, base, self.colors, *font_size, *line_height, Some(bounds.size.width), window);
+            *self.laid.borrow_mut() = l;
+        }
+        if !self.rich.links.is_empty() {
+            self.hitbox = Some(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        }
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        let laid = self.laid.borrow();
+        let lh = laid.line_height;
+        for (i, row) in laid.rows.iter().enumerate() {
+            let origin = point(bounds.left(), bounds.top() + lh * i as f32);
+            let left = bounds.right() - row.line.width();
+            let glyphs = row.glyphs();
+            // the marked pieces on this row, by their place on screen
+            let marked: Vec<(Marks, Range<f32>)> = self
+                .rich
+                .spans
+                .iter()
+                .filter(|(_, m)| m.code || m.strike || m.link.is_some())
+                .filter_map(|(r, m)| {
+                    let (start, end) = (r.start.max(row.range.start), r.end.min(row.range.end));
+                    (start < end).then(|| (*m, start - row.range.start + row.shift..end - row.range.start + row.shift))
+                })
+                .flat_map(|(m, r)| pieces_x(&glyphs, f32::from(row.line.width()), r).into_iter().map(move |x| (m, x)))
+                .collect();
+            for (_, x) in marked.iter().filter(|(m, _)| m.code) {
+                let b = Bounds::new(point(left + px(x.start) - px(2.), origin.y + lh * 0.08), size(px(x.end - x.start) + px(4.), lh * 0.84));
+                window.paint_quad(fill(b, self.colors.code_bg).corner_radii(px(3.)));
+            }
+            let _ = row.line.paint(origin, lh, TextAlign::Right, Some(bounds.size.width), window, cx);
+            let (ascent, descent) = (row.line.ascent, row.line.descent);
+            for (m, x) in &marked {
+                let at = |y: Pixels| point(left + px(x.start), origin.y + y);
+                let w = px(x.end - x.start);
+                if m.link.is_some() {
+                    let style = UnderlineStyle { thickness: px(1.), color: Some(self.colors.link), wavy: false };
+                    window.paint_underline(at(underline_y_offset(lh, ascent, descent)), w, &style);
+                }
+                if m.strike {
+                    // (through the middle of the small letters: a third of the way up from the baseline)
+                    let baseline = (lh - ascent - descent) / 2. + ascent;
+                    window.paint_strikethrough(at(baseline - ascent * 0.3), w, &StrikethroughStyle { thickness: px(1.), color: Some(self.colors.text) });
+                }
+            }
+        }
+        drop(laid);
+        let Some(hitbox) = self.hitbox.clone() else { return };
+        let key = Arc::as_ptr(&self.rich) as usize;
+        if hitbox.is_hovered(window) && link_at(&self.rich, &self.laid.borrow(), bounds, window.mouse_position()).is_some() {
+            window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
+        }
+        window.on_mouse_event({
+            let (rich, laid, hitbox) = (self.rich.clone(), self.laid.clone(), hitbox.clone());
+            move |ev: &MouseDownEvent, phase, window, _| {
+                if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left && hitbox.is_hovered(window) {
+                    PRESSED.set(link_at(&rich, &laid.borrow(), bounds, ev.position).map(|k| (key, k)));
+                }
+            }
+        });
+        window.on_mouse_event({
+            let (rich, laid) = (self.rich.clone(), self.laid.clone());
+            move |ev: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left || !hitbox.is_hovered(window) {
+                    return;
+                }
+                let k = link_at(&rich, &laid.borrow(), bounds, ev.position);
+                if k.is_some() && PRESSED.get() == k.map(|k| (key, k)) {
+                    PRESSED.set(None);
+                    if let Some(url) = k.and_then(|k| rich.links.get(k)) {
+                        // (as the toolkit opens the links of its own paragraphs)
+                        cx.open_url(url);
+                    }
+                }
+            }
+        });
+    }
+}
+
+impl Laid {
+    /// This layout, if it was made for the same width.
+    fn as_ref_if(&self, width: Option<Pixels>) -> Option<&Self> {
+        (!self.rows.is_empty() && self.width == width).then_some(self)
+    }
+
+    fn widest(&self) -> Pixels {
+        self.rows.iter().map(|r| r.line.width()).fold(px(0.), Pixels::max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // (not `super::*`: that brings in GPUI's own `test` attribute, which `#[test]` would then be)
+    use super::{Block, Colors, List, Marks, PDF, RLE, Rich, block_of, cut_rows, md, pieces_x, runs};
+    use gpui_kit::{FontWeight, Hsla, TextRun, font};
+    use std::ops::Range;
+
+    fn text(s: &str) -> md::Node {
+        md::Node::Text(md::Text { value: s.into(), position: None })
+    }
+    fn para(children: Vec<md::Node>) -> md::Node {
+        md::Node::Paragraph(md::Paragraph { children, position: None })
+    }
+    fn item(children: Vec<md::Node>) -> md::Node {
+        md::Node::ListItem(md::ListItem { children, position: None, spread: false, checked: None })
+    }
+    fn list(ordered: bool, items: Vec<md::Node>) -> md::Node {
+        md::Node::List(md::List { children: items, position: None, ordered, start: ordered.then_some(1), spread: false })
+    }
+    fn rich(b: &Block) -> &Rich {
+        match b {
+            Block::Para(r) | Block::Heading { text: r, .. } => r,
+            Block::List(_) => panic!("a list"),
+        }
+    }
+
+    #[test]
+    fn only_blocks_that_start_right_to_left_are_ours() {
+        assert!(block_of(&para(vec![text("שלום world")]), "").is_some());
+        assert!(block_of(&para(vec![text("123 مرحبا")]), "").is_some(), "digits are not strong");
+        assert!(block_of(&para(vec![text("Hello שלום")]), "").is_none());
+        let heading = md::Node::Heading(md::Heading { children: vec![text("כותרת")], position: None, depth: 2 });
+        assert!(matches!(block_of(&heading, "  \n"), Some(Block::Heading { level: 2, first: true, .. })));
+        assert!(matches!(block_of(&heading, "text\n\n"), Some(Block::Heading { first: false, .. })));
+        // a code block or a quote is not ours: the toolkit keeps it (its paragraphs come to us one by one)
+        let code = md::Node::Code(md::Code { value: "שלום".into(), position: None, lang: None, meta: None });
+        assert!(block_of(&code, "").is_none());
+    }
+
+    #[test]
+    fn marks_links_and_breaks_become_spans() {
+        let link = md::Node::Link(md::Link { children: vec![text("קישור")], position: None, url: "https://e.com".into(), title: None });
+        let strong = md::Node::Strong(md::Strong { children: vec![text("חזק")], position: None });
+        let p = para(vec![text("ראו\nאת "), strong, text(" ו"), link, md::Node::Break(md::Break { position: None }), text("סוף  ")]);
+        let b = block_of(&p, "").unwrap();
+        let r = rich(&b);
+        // the soft break is a space, the hard break a new line, the trailing spaces gone
+        assert_eq!(r.text, "ראו את חזק וקישור\nסוף");
+        let piece = |m: fn(&Marks) -> bool| r.spans.iter().filter(|(_, k)| m(k)).map(|(x, _)| &r.text[x.clone()]).collect::<Vec<_>>();
+        assert_eq!(piece(|m| m.bold), ["חזק"]);
+        assert_eq!(piece(|m| m.link == Some(0)), ["קישור"]);
+        assert_eq!(r.links, ["https://e.com"]);
+        // the spans cover the text, in order
+        assert_eq!(r.spans.first().unwrap().0.start, 0);
+        assert_eq!(r.spans.last().unwrap().0.end, r.text.len());
+        assert!(r.spans.windows(2).all(|w| w[0].0.end == w[1].0.start));
+        // copying gives the plain text: no direction marks
+        assert_eq!(b.plain(), "ראו את חזק וקישור\nסוף");
+        assert!(!b.plain().contains(['\u{202B}', '\u{202C}']));
+    }
+
+    #[test]
+    fn a_right_to_left_list_is_ours_with_its_nested_list() {
+        let l = list(false, vec![item(vec![para(vec![text("פריט")]), list(true, vec![item(vec![para(vec![text("תת")])])])]), item(vec![para(vec![text("English item")])])]);
+        let Some(Block::List(got)) = block_of(&l, "") else { panic!("not ours") };
+        assert_eq!(got.marker(0), "•");
+        let Block::List(sub) = &got.items[0].blocks[1] else { panic!("no nested list") };
+        // a nested numbered list counts in letters, as the toolkit's; the full stop is laid out right to left
+        assert_eq!(sub.marker(0), format!("{RLE}A.{PDF}"));
+        assert_eq!(Block::List(got.clone()).plain(), "פריט\nתת\nEnglish item");
+        // a list that starts left to right stays the toolkit's
+        assert!(block_of(&list(false, vec![item(vec![para(vec![text("one")])])]), "").is_none());
+        // so does one holding a block we do not draw
+        let code = md::Node::Code(md::Code { value: "x".into(), position: None, lang: None, meta: None });
+        assert!(block_of(&list(false, vec![item(vec![para(vec![text("פריט")]), code])]), "").is_none());
+        let top = List { ordered: true, start: Some(3), depth: 0, items: got.items.clone() };
+        assert_eq!(top.marker(1), format!("{RLE}4.{PDF}"));
+    }
+
+    /// One unit per letter, so that the rows can be counted by hand.
+    fn letters(text: &str) -> impl Fn(Range<usize>) -> f32 + '_ {
+        move |r| text[r].chars().count() as f32
+    }
+
+    #[test]
+    fn rows_are_cut_in_reading_order_between_words() {
+        let t = "שלום עולם ומה שלומך";
+        let rows = cut_rows(t, 10.0, letters(t));
+        assert_eq!(rows.iter().map(|r| &t[r.clone()]).collect::<Vec<_>>(), ["שלום עולם", "ומה שלומך"]);
+        // everything fits: one row; a hard break starts a row of its own
+        assert_eq!(cut_rows(t, 100.0, letters(t)), vec![0..t.len()]);
+        let t2 = "אב גד\nהו";
+        assert_eq!(cut_rows(t2, 100.0, letters(t2)).iter().map(|r| &t2[r.clone()]).collect::<Vec<_>>(), ["אב גד", "הו"]);
+        // an empty text is one empty row
+        assert_eq!(cut_rows("", 10.0, letters("")), vec![0..0]);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_row_is_cut_between_letters() {
+        let t = "קישור https://example.com/a/b סוף";
+        let rows = cut_rows(t, 8.0, letters(t));
+        let got: Vec<&str> = rows.iter().map(|r| &t[r.clone()]).collect();
+        assert_eq!(got, ["קישור", "https://", "example.", "com/a/b", "סוף"]);
+        assert!(rows.iter().all(|r| t.is_char_boundary(r.start) && t.is_char_boundary(r.end)));
+        // no letter is lost or doubled
+        assert_eq!(got.concat().replace(' ', ""), t.replace(' ', ""));
+    }
+
+    #[test]
+    fn runs_cover_a_row_and_its_direction_marks() {
+        let r = Rich { text: "אב גד הו".into(), spans: vec![(0..5, Marks::default()), (5..9, Marks { bold: true, ..Default::default() }), (9..13, Marks::default())], links: vec![] };
+        let base = TextRun { len: 0, font: font("x"), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+        let c = Colors { text: Hsla::default(), link: Hsla::default(), muted: Hsla::default(), code_bg: Hsla::default() };
+        let row = 3..13;
+        let got = runs(&r, row.clone(), &base, c, true);
+        assert_eq!(got.iter().map(|x| x.len).sum::<usize>(), RLE.len() + row.len() + PDF.len());
+        assert_eq!(got.iter().map(|x| x.font.weight).collect::<Vec<_>>(), [FontWeight::default(), FontWeight::BOLD, FontWeight::default()]);
+        assert_eq!(runs(&r, row.clone(), &base, c, false).iter().map(|x| x.len).sum::<usize>(), row.len());
+    }
+
+    #[test]
+    fn a_marked_piece_is_found_where_it_stands_in_a_right_to_left_row() {
+        // "אב גד" laid out right to left: א at the right (x 40), then ב, the space, ג, and ד at the left (x 0); RLE and PDF draw
+        // nothing; each letter is 10 wide but the space, 5
+        let glyphs = [(10, 0.0), (8, 10.0), (7, 20.0), (5, 25.0), (3, 35.0)];
+        let (w, rle) = (45.0, RLE.len());
+        // the word גד (bytes 6..10 of the text, after the RLE): the two leftmost glyphs, side by side
+        assert_eq!(pieces_x(&glyphs, w, rle + 5..rle + 9), vec![0.0..20.0]);
+        // א alone: the rightmost glyph, to the row's end
+        assert_eq!(pieces_x(&glyphs, w, rle..rle + 2), vec![35.0..45.0]);
+        // nothing of it on the row
+        assert!(pieces_x(&glyphs, w, 100..120).is_empty());
+        // a range whose letters do not stand together comes in two pieces
+        let mixed = [(0, 0.0), (5, 10.0), (1, 20.0)];
+        assert_eq!(pieces_x(&mixed, 30.0, 0..2), vec![0.0..10.0, 20.0..30.0]);
+    }
+}
