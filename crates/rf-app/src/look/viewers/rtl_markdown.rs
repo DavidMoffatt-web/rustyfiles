@@ -902,7 +902,9 @@ impl RtlText {
                 a.min(b)..a.max(b)
             }
         };
-        (!range.is_empty()).then_some(range)
+        // (a place worked out from the glyphs: never slice the text with one that is not on a letter's edge, that would panic)
+        let text = &self.rich.text;
+        (!range.is_empty() && range.end <= text.len() && text.is_char_boundary(range.start) && text.is_char_boundary(range.end)).then_some(range)
     }
 }
 
