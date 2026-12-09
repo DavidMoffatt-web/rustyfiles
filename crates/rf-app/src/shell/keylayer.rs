@@ -268,8 +268,9 @@ impl Actions for GpuiActions<'_> {
             // With Settings › "Open folders from other programs in a new window" off, a window that is open takes it as a tab, as it
             // does when the dock hands Win+E over: the same way in, so the setting holds whichever process caught the key (it was
             // a new window every time here).
-            if !self.cx.global::<crate::settings::Settings>().launch_in_new_window {
-                crate::workspace::route_ipc_shown("shell:MyComputerFolder".to_string(), self.cx);
+            let prefs = self.cx.global::<crate::settings::Settings>();
+            if !prefs.launch_in_new_window || (crate::workspace::can_restore_win_e_session(prefs) && !crate::workspace::has_browser_window(self.cx)) {
+                crate::workspace::route_ipc_shown(crate::workspace::WIN_E_ARG.to_string(), self.cx);
                 return;
             }
             // (in front: this program is not the one in front when the key comes, issue 367)
@@ -278,7 +279,7 @@ impl Actions for GpuiActions<'_> {
             }
             return;
         }
-        crate::dock::actions::run_rustyfiles(vec!["shell:MyComputerFolder".to_string()]);
+        crate::dock::actions::run_rustyfiles(vec![crate::workspace::WIN_E_ARG.to_string()]);
     }
 
     fn show_desktop(&mut self) {
