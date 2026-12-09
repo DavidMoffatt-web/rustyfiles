@@ -1,6 +1,7 @@
 //! E-mail files (.eml): subject, sender, recipients, date, the attachments and the message text
 //! (the plain part, or text taken from the HTML part).
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
@@ -83,12 +84,14 @@ impl Viewer for EmailViewer {
         let Some(m) = &self.mail else {
             return div().size_full().p_4().text_color(p.danger).child(self.error.clone().unwrap_or_default()).into_any_element();
         };
-        let field = |label: &'static str, value: &str| {
+        // the subject, the addresses and the text can be selected and copied (an address to write to, a line to quote)
+        let selectable = |id: &'static str, text: String| SelectableText::new(id, text);
+        let field = |id: &'static str, label: &'static str, value: &str| {
             h_flex()
                 .gap_3()
                 .text_sm()
                 .child(div().w(px(64.)).flex_shrink_0().text_color(p.text_tertiary).child(label))
-                .child(div().min_w_0().text_color(p.text_secondary).child(value.to_string()))
+                .child(div().min_w_0().text_color(p.text_secondary).child(selectable(id, value.to_string())))
         };
         let mut head = v_flex()
             .gap_1p5()
@@ -97,12 +100,16 @@ impl Viewer for EmailViewer {
             .pb_4()
             .border_b_1()
             .border_color(p.divider)
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(if m.subject.is_empty() { t!("(konu yok)").to_string() } else { m.subject.clone() }))
+            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(if m.subject.is_empty() {
+                t!("(konu yok)").into_any_element()
+            } else {
+                selectable("dl-email-subject", m.subject.clone()).into_any_element()
+            }))
             .child(div().h(px(4.)))
-            .child(field(t!("Kimden"), &m.from))
-            .child(field(t!("Kime"), &m.to));
+            .child(field("dl-email-from", t!("Kimden"), &m.from))
+            .child(field("dl-email-to", t!("Kime"), &m.to));
         if !m.date.is_empty() {
-            head = head.child(field(t!("Tarih"), &m.date));
+            head = head.child(field("dl-email-date", t!("Tarih"), &m.date));
         }
         if !m.attachments.is_empty() {
             let mut chips = h_flex().gap_2().flex_wrap().pt_2();
@@ -137,7 +144,7 @@ impl Viewer for EmailViewer {
                     .text_sm()
                     .line_height(px(22.))
                     .whitespace_normal()
-                    .child(m.body.clone()),
+                    .child(selectable("dl-email-text", m.body.clone())),
             )
             .into_any_element()
     }
