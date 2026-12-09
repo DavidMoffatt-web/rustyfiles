@@ -1746,7 +1746,7 @@ impl FolderView {
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
                     // (the label's size: the kit's small box writes 14 px, and with File Explorer's measures the name is 12, so it
                     // grew while it was being renamed)
-                    .child(crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT)))
+                    .child(crate::rtl::selection(&inp, list_text, crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT))))
                     .into_any_element(),
                 None => div()
                     .flex_1()
@@ -4884,7 +4884,7 @@ impl FolderView {
                 }))
                 // a press anywhere else applies the new name, as in Explorer (issue 180)
                 .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                .child(crate::text_menu::input(&inp).appearance(false).small().px_1().text_xs().text_center().mt(px(-GRID_RENAME_LIFT)))
+                .child(crate::rtl::selection(&inp, rems(0.75), crate::text_menu::input(&inp).appearance(false).small().px_1().text_xs().text_center().mt(px(-GRID_RENAME_LIFT))))
                 .into_any_element(),
             // a right-to-left name is split into its two lines here (issue 115: wrapped by GPUI, a long Persian name came out one
             // letter per line)
@@ -4976,7 +4976,7 @@ impl FolderView {
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
                     // (the label's size: the kit's small box writes 14 px, and with File Explorer's measures the name is 12, so it
                     // grew while it was being renamed)
-                    .child(crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT))),
+                    .child(crate::rtl::selection(&inp, list_text, crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT)))),
             )
         } else {
             match style {
@@ -5098,7 +5098,7 @@ impl FolderView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         // a press anywhere else applies the new name, as in Explorer (issue 180)
                         .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                        .child(crate::text_menu::input(&inp).appearance(false).small().px_1().text_xs()),
+                        .child(crate::rtl::selection(&inp, rems(0.75), crate::text_menu::input(&inp).appearance(false).small().px_1().text_xs())),
                 )
             });
         // (a picture reads as any other item: its name, then what it is, its size and date)
@@ -7644,7 +7644,7 @@ impl FolderView {
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
                     // (the label's size: the kit's small box writes 14 px, and with File Explorer's measures the name is 12, so it
                     // grew while it was being renamed)
-                    .child(crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT)))
+                    .child(crate::rtl::selection(&inp, list_text, crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT))))
                     .into_any_element(),
                 None => {
                     let plain = div()
