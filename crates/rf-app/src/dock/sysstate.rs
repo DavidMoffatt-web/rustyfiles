@@ -29,23 +29,31 @@ impl Global for SysState {}
 enum Event {
     Audio(AudioSnapshot),
     Network(NetworkSnapshot),
+    Power(rf_win::sysstatus::power::BatterySnapshot),
 }
 
-/// Starts following the sound and the network. Called once, when the dock's islands exist.
+/// Starts following the sound, network, and battery. Called once, when the dock's islands exist.
 pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
     let to_audio = tx.clone();
     let a = audio::subscribe(move |s| {
         let _ = to_audio.unbounded_send(Event::Audio(s.clone()));
     });
+    let to_net = tx.clone();
     let n = network::subscribe(move |s| {
-        let _ = tx.unbounded_send(Event::Network(s.clone()));
+        let _ = to_net.unbounded_send(Event::Network(s.clone()));
     });
     let battery = rf_win::sysstatus::power::read();
     let laptop = battery.present;
-    cx.set_global(SysState { audio: audio::snapshot(), network: network::snapshot(), battery, _subs: vec![a, n] });
-    // the battery is read again every 30 s (a cheap call; the change notification has one follower, the control centre's): only on
-    // a machine that has one
+    let mut subs = vec![a, n];
+    if laptop {
+        let to_power = tx.clone();
+        subs.push(rf_win::sysstatus::power::subscribe(move |b| {
+            let _ = to_power.unbounded_send(Event::Power(b));
+        }));
+    }
+    cx.set_global(SysState { audio: audio::snapshot(), network: network::snapshot(), battery, _subs: subs });
+    // fallback poll every 30 s in case firmware delays updating BatteryFlag without another power event
     if laptop {
         let right = right.clone();
         cx.spawn(async move |cx| {
@@ -67,17 +75,45 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         while let Some(ev) = rx.next().await {
-            cx.update(|cx| {
-                // (updating the global tells whoever observes it: the control centre, while it is open)
+            let ac_changed = cx.update(|cx| {
+                let should_write = match &ev {
+                    Event::Power(b) => cx.try_global::<SysState>().is_some_and(|s| s.battery != *b),
+                    _ => true,
+                };
+                if !should_write {
+                    return false;
+                }
+                // (updating the global tells whoever observes it: the islands and the control centre, while it is open)
+                let mut ac_edge = false;
                 cx.update_global::<SysState, _>(|s, _| match ev {
                     Event::Audio(a) => s.audio = Some(a),
                     Event::Network(n) => s.network = Some(n),
+                    Event::Power(b) => {
+                        ac_edge = needs_ac_follow_up(&s.battery, &b);
+                        s.battery = b;
+                    }
                 });
                 right.update(cx, |_, cx| cx.notify());
+                ac_edge
             });
+            if ac_changed {
+                let to_follow = tx.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    let b = cx.background_executor().spawn(async { rf_win::sysstatus::power::read() }).await;
+                    let _ = to_follow.unbounded_send(Event::Power(b));
+                })
+                .detach();
+            }
         }
     })
     .detach();
+}
+
+/// True when `now` just toggled `on_ac` without flipping `charging`: some laptop firmware updates `BatteryFlag`'s charging bit
+/// slightly after `ACLineStatus`, so one short follow-up read catches it without waiting for the 30 s fallback poll.
+fn needs_ac_follow_up(prev: &rf_win::sysstatus::power::BatterySnapshot, now: &rf_win::sysstatus::power::BatterySnapshot) -> bool {
+    prev.on_ac != now.on_ac && prev.charging == now.charging
 }
 
 pub fn audio(cx: &App) -> Option<AudioSnapshot> {
@@ -116,4 +152,23 @@ pub fn battery_tip(cx: &App) -> String {
 /// The right island's volume symbol: the level in steps, muted, or no sound device (before the first reading, two waves).
 pub fn volume_icon(cx: &App) -> L {
     audio(cx).map_or(L::Volume2, |a| cc_model::volume_icon(audio::glyph(&a)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_ac_follow_up;
+    use rf_win::sysstatus::power::BatterySnapshot;
+
+    fn snap(charging: bool, on_ac: bool) -> BatterySnapshot {
+        BatterySnapshot { present: true, percent: Some(60), charging, on_ac, saver: false, minutes_left: None }
+    }
+
+    #[test]
+    fn ac_edge_without_charging_flip_triggers_follow_up() {
+        assert!(needs_ac_follow_up(&snap(false, false), &snap(false, true)));
+        assert!(needs_ac_follow_up(&snap(true, true), &snap(true, false)));
+        assert!(!needs_ac_follow_up(&snap(false, false), &snap(true, true)));
+        assert!(!needs_ac_follow_up(&snap(true, true), &snap(false, false)));
+        assert!(!needs_ac_follow_up(&snap(true, true), &snap(true, true)));
+    }
 }
