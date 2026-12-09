@@ -1015,6 +1015,19 @@ pub fn main() {
     let _instance = if multi {
         None
     } else {
+        // rustyfiles runs as administrator and this launch does not: the two cannot talk, and this one ran on as a second instance
+        // with its own DirectLook, left behind on every such launch (issue 1732). It says so when a window was asked for, and ends.
+        if rf_win::single_instance::runs_elevated_elsewhere(&rf_win::single_instance::instance_name()) {
+            log::warn!("main: rustyfiles already runs as administrator and cannot be reached from this process; this one ends");
+            if !background_start && !no_window {
+                crate::i18n::set(settings::Settings::load().language);
+                rf_win::single_instance::notice(
+                    "rustyfiles",
+                    t!("rustyfiles zaten yönetici olarak çalışıyor ve normal açılan bir rustyfiles ona ulaşamıyor. O pencereyi kullanın ya da onu kapatıp rustyfiles'ı yeniden açın."),
+                );
+            }
+            return;
+        }
         // (the hand-over waits for the running instance's answer, and shows the folder here when that one is leaving: see rf_win::handover)
         match rf_win::handover::acquire(&message) {
             rf_win::single_instance::Role::Forwarded => {

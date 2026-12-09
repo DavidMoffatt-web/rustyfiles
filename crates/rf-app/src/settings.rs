@@ -595,6 +595,9 @@ pub struct MenuPrefs {
     /// A right click opens Windows' classic menu (the one Shift+right-click gives) instead of ours: for those who set Windows 11 to
     /// the classic menu everywhere (Discord, 2026-11-29).
     pub always_classic: bool,
+    /// Shift+right-click opens Windows' classic menu, as it did until issue 833 (off: rustyfiles' menu with every command, which the
+    /// settings and tips had promised).
+    pub shift_classic: bool,
     /// A right click on Home's recent items opens rustyfiles' own menu, as on any file, instead of Windows' (issue 594).
     pub home_recent_own_menu: bool,
     /// An item's menu is built in the background once the pointer rests on it, so that a right click on it opens at once (the
@@ -632,6 +635,7 @@ impl Default for MenuPrefs {
             program_commands: ProgramCommands::Both,
             hidden_commands: Vec::new(),
             always_classic: false,
+            shift_classic: false,
             home_recent_own_menu: false,
             prepare_on_hover: false,
             open: true,
@@ -1051,6 +1055,9 @@ pub struct Settings {
     /// The command bar stays on Home too, greyed out, in every look (the Windows look always keeps it, issue 229): with Home in one
     /// pane and a folder in the other, focusing one or the other no longer moves both lists up and down (off; discussion 1234).
     pub commandbar_on_home: bool,
+    /// The same choice in the Windows File Explorer look, kept apart because that look has always kept the bar on Home (issue 229):
+    /// on by default, so nothing changes for anyone; off hides it on Home in that look too (issue 1734).
+    pub commandbar_on_home_explorer_look: bool,
     /// The search of an Open/Save dialog starts over every indexed drive (the globe as it was last left in a dialog; discussion
     /// 1231). Not a choice of Settings: where the user left the globe.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1720,6 +1727,7 @@ impl Default for Settings {
             compact_menus: false,
             commandbar_over_list: false,
             commandbar_on_home: false,
+            commandbar_on_home_explorer_look: true,
             picker_search_everywhere: false,
             command_bar_height: 0,
             compact_items: false,

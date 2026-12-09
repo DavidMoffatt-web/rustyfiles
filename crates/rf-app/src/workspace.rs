@@ -3165,7 +3165,22 @@ impl Workspace {
         // while there are few, shrinking as more open, scrolling only below the minimum.
         // (pinned tabs are narrow and take their own width off the strip first)
         let pinned_n = self.tabs.iter().filter(|t| t.pinned).count();
-        let strip = (self.viewport_w - 150. - TITLEBAR_LEAD - 40. - pinned_n as f32 * (TAB_PINNED_W + 4.)).max(120.);
+        // A pinned tab the user named shows that name beside its icon (issue 1724: the name was set and then never seen), as wide as
+        // the name within a limit; an unnamed pinned tab stays the icon alone, as in browsers.
+        let (name_px, name_style) = (rems(0.875).to_pixels(window.rem_size()), window.text_style());
+        let pinned_ws: Vec<f32> = self
+            .tabs
+            .iter()
+            .map(|t| match t.name.as_deref().filter(|_| t.pinned) {
+                Some(n) => {
+                    let w = window.text_system().layout_line(n, name_px, &[name_style.to_run(n.len())], None).width;
+                    (f32::from(w) + TAB_PINNED_NAMED_CHROME_W).clamp(TAB_PINNED_W, TAB_PINNED_NAMED_MAX_W)
+                }
+                None => TAB_PINNED_W,
+            })
+            .collect();
+        let pinned_total: f32 = self.tabs.iter().zip(&pinned_ws).filter(|(t, _)| t.pinned).map(|(_, w)| w + 4.).sum();
+        let strip = (self.viewport_w - 150. - TITLEBAR_LEAD - 40. - pinned_total).max(120.);
         let n = (self.tabs.len() - pinned_n).max(1) as f32;
         let tab_w = ((strip - 4.) / n - 4.).clamp(TAB_MIN_W, TAB_MAX_W);
         // Settings > Appearance > "Tabs as wide as their names" (issue 119): each tab its measured name plus its icon and buttons, within
@@ -3177,7 +3192,6 @@ impl Workspace {
         let tab_path = cx.global::<crate::settings::Settings>().tab_shows_path;
         // Settings > Appearance > "Dual pane: both panes' folders on the tab" (issue 915)
         let dual_tab_titles = cx.global::<crate::settings::Settings>().dual_pane_tab_titles;
-        let (name_px, name_style) = (rems(0.875).to_pixels(window.rem_size()), window.text_style());
         let roomy = fit_names || tab_w >= 110.;
         let close_buttons = cx.global::<crate::settings::Settings>().tab_close_buttons;
         let mut tab_claimed = false;
@@ -3196,6 +3210,7 @@ impl Workspace {
             let pinned = tab.pinned;
             // the user's own name replaces the folder's name (and the path and the other pane's folder) in the tab
             let custom = tab.name.clone();
+            let named_pin = pinned && custom.is_some();
             let title = custom.clone().unwrap_or(title);
             let tab_dir = location.path().map(Path::to_path_buf);
             let shell_tab_icon = if windows_theme && matches!(&location, Location::Path(_)) {
@@ -3227,7 +3242,7 @@ impl Workspace {
                 None => path_title.clone().unwrap_or_else(|| title.clone().into()),
             };
             let tab_w = if pinned {
-                TAB_PINNED_W
+                pinned_ws[i]
             } else if fit_names {
                 let measured = match &hint {
                     Some(h) => format!("{shown}  {h}"),
@@ -3274,7 +3289,8 @@ impl Workspace {
                     .pr_1()
                     .gap_2()
                     .items_center()
-                    .when(pinned, |d| d.px(px(0.)).justify_center())
+                    .when(pinned && !named_pin, |d| d.px(px(0.)).justify_center())
+                    .when(named_pin, |d| d.px_2())
                     // A closed shape that stands a little above the strip's bottom (issue 168: "since the base of the tab shape doesn't
                     // rest on anything, it looks strange"): nothing under the strip continues the tab, so a tab open at the bottom
                     // looked cut off. Over glass the selected tab is the engine's lens, whose shape is drawn standing on the strip.
@@ -3306,7 +3322,7 @@ impl Workspace {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .when(pinned, |d| d.hidden())
+                            .when(pinned && !named_pin, |d| d.hidden())
                             .when(path_title.is_some(), |d| d.text_xs())
                             .map(|d| match hint.clone() {
                                 // the name first, the telling folder after it in a lighter colour; the name gives way last
@@ -6543,6 +6559,9 @@ const DRAG_HOVER_MS: u64 = 500;
 const TAB_MIN_W: f32 = 72.;
 /// A pinned tab: its icon and little else.
 const TAB_PINNED_W: f32 = 36.;
+/// A named pinned tab: its padding, icon and gap beside the name, and the most it may take (issue 1724).
+const TAB_PINNED_NAMED_CHROME_W: f32 = 8. + 14. + 8. + 8.;
+const TAB_PINNED_NAMED_MAX_W: f32 = 160.;
 const TAB_MAX_W: f32 = 220.;
 /// A tab's width besides its name: the padding, the icon and its gap, the close button and its gap.
 const TAB_CHROME_W: f32 = 12. + 14. + 8. + 8. + 22. + 4. + 2.;
@@ -7523,10 +7542,14 @@ impl Render for Workspace {
         let toolbar = self.render_toolbar(&p, cx);
         let bookmarks_bar = self.render_bookmarks_bar(&p, window, cx);
         // the command bar acts on folder contents: not on Home, Settings, the Recycle Bin…
-        // (the Windows look keeps it on Home too, greyed out as Explorer's is: it went away and the page jumped up, issue 229)
-        let explorer_look = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
+        // (the Windows look keeps it on Home too by default, greyed out as Explorer's is: it went away and the page jumped up,
+        // issue 229; its own switch can hide it there, issue 1734)
+        let on_home = {
+            let s = cx.global::<crate::settings::Settings>();
+            if s.windows_file_explorer_theme { s.commandbar_on_home_explorer_look } else { s.commandbar_on_home }
+        };
         let show_commandbar = matches!(self.active_tab().read(cx).location(), Location::Path(_) | Location::Search { .. } | Location::Library { .. } | Location::Tag(_) | Location::Shell { .. })
-            || ((explorer_look || cx.global::<crate::settings::Settings>().commandbar_on_home) && matches!(self.active_tab().read(cx).location(), Location::Home));
+            || (on_home && matches!(self.active_tab().read(cx).location(), Location::Home));
         let commandbar = (show_commandbar && show_toolbar).then(|| self.render_commandbar(&p, cx).into_any_element());
         // (Settings › "The command bar over the list only" keeps it over the list in the Windows look too, clear of the sidebar)
         let over_list = cx.global::<crate::settings::Settings>().commandbar_over_list;
