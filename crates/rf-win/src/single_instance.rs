@@ -250,6 +250,16 @@ pub fn serve_app(app: &str, on_message: impl Fn(String) + Send + Sync + 'static)
                 )
             };
             let mut listening = make(true);
+            // (the first instance is refused while a pipe of this name still exists: a copy that just ended, on a restart or an
+            // update, can hold its pipe for a moment after its mutex is free. Waiting it out keeps this copy reachable; giving up
+            // at once would leave it with no pipe for the rest of its life, so every later start would open a new copy.)
+            for _ in 0..30 {
+                if !listening.is_invalid() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                listening = make(true);
+            }
             loop {
                 let pipe = listening;
                 if pipe.is_invalid() {
