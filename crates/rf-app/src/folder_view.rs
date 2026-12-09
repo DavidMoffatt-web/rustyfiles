@@ -2174,6 +2174,13 @@ impl FolderView {
     /// network drive or in a WSL distribution, or its watcher could not be started. (FTP is left out: what goes there reads the
     /// server again itself.) The side columns of the columns layout have no watcher at all.
     pub(crate) fn reread_touched(&mut self, touched: &rf_core::touched::Touched, cx: &mut Context<Self>) {
+        // Results from many folders (search, a tag, a library) have no watcher and are never read again: a file deleted or moved away
+        // from them stayed listed until F5, and a second delete said "The system cannot find the file" (issues 1756, 1722). The items
+        // in the folders this operation changed are looked at on the disk, off this thread, and the ones that are gone leave the list.
+        if self.is_search() {
+            self.drop_gone_results(touched, cx);
+            return;
+        }
         // A folder's size covers everything under it, and its parent's change notices say nothing of what happens inside it: after a
         // deletion or a paste inside a folder of this list, its size stayed as it was until F5 (issue 965). Those folders are
         // measured again, as F5 does, not forgotten.
@@ -2217,6 +2224,50 @@ impl FolderView {
                     break;
                 }
             }
+        })
+        .detach();
+    }
+
+    /// The results (search, tag, library) in folders `touched` changed that no longer exist on the disk leave the list (see
+    /// [`Self::reread_touched`]). Asked off this thread; a new search begun meanwhile is left alone.
+    fn drop_gone_results(&mut self, touched: &rf_core::touched::Touched, cx: &mut Context<Self>) {
+        let maybe: Vec<(Arc<std::path::Path>, Arc<str>)> = self
+            .entries
+            .iter()
+            .zip(&self.parents)
+            .filter(|(_, dir)| touched.changed(dir).is_some())
+            .map(|(e, dir)| (dir.clone(), e.name.clone()))
+            .collect();
+        if maybe.is_empty() {
+            return;
+        }
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let gone: HashSet<(Arc<std::path::Path>, Arc<str>)> = cx
+                .background_executor()
+                .spawn(async move { maybe.into_iter().filter(|(dir, name)| std::fs::symlink_metadata(dir.join(&**name)).is_err()).collect() })
+                .await;
+            if gone.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |v, cx| {
+                if v.generation != generation || v.parents.len() != v.entries.len() {
+                    return;
+                }
+                let mut entries = Vec::with_capacity(v.entries.len());
+                let mut parents = Vec::with_capacity(v.parents.len());
+                for (e, dir) in v.entries.iter().zip(&v.parents) {
+                    if !gone.contains(&(dir.clone(), e.name.clone())) {
+                        entries.push(e.clone());
+                        parents.push(dir.clone());
+                    }
+                }
+                if entries.len() == v.entries.len() {
+                    return;
+                }
+                v.parents = parents;
+                v.swap_in(entries, None, None, cx);
+            });
         })
         .detach();
     }
