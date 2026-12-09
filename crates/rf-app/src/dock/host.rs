@@ -1121,6 +1121,7 @@ pub(super) fn open_backdrop_menu(mon: MonId, screen_x: i32, screen_y: i32, cx: &
             tray: false,
             anchor_x: anchor as f32,
             glass,
+            ime: None,
         },
         cx,
     );
