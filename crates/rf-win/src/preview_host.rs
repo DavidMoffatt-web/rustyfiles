@@ -486,10 +486,20 @@ fn is_window_alive(hwnd: isize) -> bool {
 
 /// Hides `hwnd` asynchronously and clears its cross-thread owner without synchronously waiting on
 /// either thread's message queue (issues 146 and 471).
+///
+/// On the host's own thread (the preview STA: `hide`, `media_play`, `show`) it is hidden at once instead:
+/// `ShowWindowAsync` posts the hide to that same thread's queue, so when a show came in the same batch of
+/// jobs (DirectLook moving through 4K videos: the last one's `hide`, then the next one's `media_play`) the
+/// window was shown first and hidden after it, and the next video played behind a black window.
 unsafe fn detach_window(hwnd: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, GetWindowThreadProcessId, SWP_HIDEWINDOW, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW};
     unsafe {
-        let _ = ShowWindowAsync(hwnd, SW_HIDE);
+        if GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId() {
+            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+        } else {
+            let _ = ShowWindowAsync(hwnd, SW_HIDE);
+        }
         SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
     }
     SHOWN_OWNER.store(0, Ordering::SeqCst);
