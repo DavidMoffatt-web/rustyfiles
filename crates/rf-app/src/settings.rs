@@ -907,7 +907,8 @@ pub struct Settings {
     /// such a file on a double click, all of them stand first under "Open with". Only rustyfiles follows them.
     pub open_rules: Vec<rf_core::openrules::OpenRule>,
     /// Closing the last window keeps rustyfiles in the notification area (Files' "leave app
-    /// running in the background"): the next window opens instantly.
+    /// running in the background"): the next window opens instantly. On for a new install since 2026-12-10 (a folder opened from
+    /// scratch took several times as long, and the speed tests people ran showed that start); a settings file keeps its own value.
     pub run_in_background: bool,
     /// Status bar: listing time and the GPU/CPU renderer badge (developer info).
     pub show_perf_info: bool,
@@ -1669,7 +1670,7 @@ impl Default for Settings {
             hidden_places: Vec::new(),
             accent_color: String::new(),
             open_rules: Vec::new(),
-            run_in_background: false,
+            run_in_background: true,
             show_perf_info: false,
             notify_long_ops: true,
             sound_long_ops: false,
