@@ -6762,6 +6762,10 @@ impl FolderView {
             cx.emit(FolderEvent::Picked(vec![path]));
         } else if is_lnk(&path) {
             self.open_shortcut(path, cx);
+        } else if crate::workspace::opens_in_look(&path, cx) {
+            // Settings → DirectLook → "Open pictures in DirectLook": the picture shows in the preview window instead of going to
+            // the system's photo viewer, so the arrows in it (and on it) step through the folder it lies in
+            crate::workspace::open_in_quick_look(path, e.size);
         } else {
             open_in_background_sorted(path, self.sort.key, self.sort.dir == SortDir::Asc, cx);
         }
