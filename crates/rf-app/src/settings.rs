@@ -1103,6 +1103,11 @@ pub struct Settings {
     /// rows next to each other are told apart.
     #[serde(default)]
     pub alternating_rows: bool,
+    /// "Recent changes heatmap" (Sort and group menu, Settings → Appearance): every item's box is lightly tinted by how recently it
+    /// was modified or created, on One Commander's scale: red for what changed just now, through orange, yellow, green and blue, to
+    /// violet for five years ago, so what changed lately stands out. Off by default.
+    #[serde(default)]
+    pub heatmap: bool,
     /// Lines of a name under a tile in the grid (2 to 4; issue 452: two cut long names short). The row grows by a line each.
     pub tile_name_lines: u8,
     /// A line with the size under each tile's name in the grid (off; discussion 529: Cards show it, the grid did not). A folder's
@@ -1817,6 +1822,7 @@ impl Default for Settings {
             command_bar_height: 0,
             compact_items: false,
             alternating_rows: false,
+            heatmap: false,
             tile_name_lines: 2,
             tile_size_line: false,
             video_badge: true,

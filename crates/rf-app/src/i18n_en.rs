@@ -83,6 +83,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kenar çubuğunun satırları incelir, kaydırmadan daha çok yer görünür", "Thinner sidebar rows: more places show without scrolling"),
     ("Explorer'ın sıkışık görünümü gibi: ayrıntılar görünümünde satırlar incelir, ızgarada öğeler birbirine ve adlar simgelerine yaklaşır. Her klasörde geçerlidir.", "Like Explorer's compact view: rows in Details are thinner, and in the grid the items sit closer together and names closer to their pictures. Applies to every folder."),
     ("Dönüşümlü satır renkleri", "Alternating row colors"),
+    ("Son değişiklikler ısı haritası", "Recent changes heatmap"),
+    ("Her öğenin kutusu ne kadar yakın zamanda değiştirildiğine göre hafifçe renklenir: en yeniler kırmızı, sonra turuncu, sarı, yeşil ve mavi; beş yıl ve daha eski olanlar mor. Sırala ve gruplandır menüsünden de açılıp kapatılır.", "Every item's box is lightly tinted by how recently it changed: red for the newest, then orange, yellow, green and blue, violet for five years old and older. Also turned on and off from the Sort and group menu."),
     ("Ayrıntılar, Liste ve Sütunlar görünümlerinde satırların biri açık biri koyu olur, yan yana satırlar daha kolay ayırt edilir.", "In Details, List and Columns, every other row is lightly shaded, so that rows next to each other are easier to tell apart."),
     ("İkili, IEC adlarıyla (1 KiB = 1024 bayt)", "Binary, IEC names (1 KiB = 1024 bytes)"),
     ("Kes", "Cut"),
