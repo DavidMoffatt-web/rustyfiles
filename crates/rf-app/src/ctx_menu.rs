@@ -1332,10 +1332,17 @@ const CONVERT_SIDES: [u32; 5] = [4000, 2560, 1920, 1280, 800];
 
 /// What the options dialog's two rows stand for: the quality at `quality` (the usual 90 when out of range) and the longest side at
 /// `side` (0: the picture's own size).
-fn convert_options(quality: usize, side: usize) -> rf_convert::PictureOptions {
+fn convert_options(quality: usize, side: usize, metadata: usize, frames: usize) -> rf_convert::PictureOptions {
+    use rf_convert::Metadata;
     rf_convert::PictureOptions {
         quality: CONVERT_QUALITIES.get(quality).copied().unwrap_or(90),
         max_side: side.checked_sub(1).and_then(|i| CONVERT_SIDES.get(i)).copied(),
+        metadata: match metadata {
+            1 => Metadata::KeepWithoutLocation,
+            2 => Metadata::Keep,
+            _ => Metadata::Remove,
+        },
+        first_frame_only: frames == 1,
         ..Default::default()
     }
 }
@@ -1358,15 +1365,19 @@ mod convert_tests {
 
     #[test]
     fn the_options_rows_stand_for_a_quality_and_a_longest_side() {
-        let plain = convert_options(3, 0);
+        let plain = convert_options(3, 0, 0, 0);
         assert_eq!((plain.quality, plain.max_side), (90, None), "the rows as the dialog opens: what a plain click does");
         assert_eq!(plain, rf_convert::PictureOptions::default());
-        let small = convert_options(0, 3);
+        let small = convert_options(0, 3, 0, 0);
         assert_eq!((small.quality, small.max_side), (60, Some(1920)));
-        assert_eq!(convert_options(5, 5).max_side, Some(800));
-        // (a row out of range: the usual quality, the picture's own size)
-        let odd = convert_options(99, 99);
-        assert_eq!((odd.quality, odd.max_side), (90, None));
+        assert_eq!(convert_options(5, 5, 0, 0).max_side, Some(800));
+        // (a row out of range: the usual quality, the picture's own size, no notes)
+        let odd = convert_options(99, 99, 99, 0);
+        assert_eq!((odd.quality, odd.max_side, odd.metadata), (90, None, rf_convert::Metadata::Remove));
+        // the notes and the frames
+        assert_eq!(convert_options(3, 0, 1, 0).metadata, rf_convert::Metadata::KeepWithoutLocation);
+        assert_eq!(convert_options(3, 0, 2, 1).metadata, rf_convert::Metadata::Keep);
+        assert!(convert_options(3, 0, 0, 1).first_frame_only && !convert_options(3, 0, 0, 0).first_frame_only);
     }
 }
 
@@ -1375,19 +1386,39 @@ fn convert_options_dialog(items: Vec<PathBuf>, format: rf_convert::PictureFormat
     use crate::prompt::{Button, Choice, Kind};
     let quality = std::rc::Rc::new(std::cell::Cell::new(3usize));
     let side = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let metadata = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let frames = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let mut choices = Vec::new();
     if format.lossy() {
-        choices.push(Choice { label: t!("Kalite").into(), options: CONVERT_QUALITIES.iter().map(|q| SharedString::from(q.to_string())).collect(), selected: quality.clone() });
+        // (WebP: the last quality, 100, is the lossless file)
+        let label = if format == rf_convert::PictureFormat::Webp { t!("Kalite (WebP'de 100: kayıpsız)") } else { t!("Kalite") };
+        choices.push(Choice { label: label.into(), options: CONVERT_QUALITIES.iter().map(|q| SharedString::from(q.to_string())).collect(), selected: quality.clone() });
     }
     choices.push(Choice {
         label: t!("En uzun kenar").into(),
         options: std::iter::once(SharedString::from(t!("Asıl boyut"))).chain(CONVERT_SIDES.iter().map(|s| SharedString::from(format!("{s} px")))).collect(),
         selected: side.clone(),
     });
+    // the camera's notes, for the formats that can hold them
+    if matches!(format, rf_convert::PictureFormat::Jpeg | rf_convert::PictureFormat::Png | rf_convert::PictureFormat::Webp) {
+        choices.push(Choice {
+            label: t!("Üst veri (EXIF)").into(),
+            options: vec![SharedString::from(t!("Kaldır")), SharedString::from(t!("Konum hariç sakla")), SharedString::from(t!("Hepsini sakla"))],
+            selected: metadata.clone(),
+        });
+    }
+    // the frames of an animated picture, for the formats that can hold them
+    if rf_convert::holds_animation(format) {
+        choices.push(Choice {
+            label: t!("Kareler").into(),
+            options: vec![SharedString::from(t!("Tüm kareler")), SharedString::from(t!("Yalnızca ilk kare"))],
+            selected: frames.clone(),
+        });
+    }
     let title = t!("{format} biçimine dönüştür").replace("{format}", format.label());
     let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
     let go = Button::new(t!("Dönüştür"), Kind::Primary, move |_, _, cx| {
-        crate::status_center::convert_pictures(cx, items.clone(), format, convert_options(quality.get(), side.get()));
+        crate::status_center::convert_pictures(cx, items.clone(), format, convert_options(quality.get(), side.get(), metadata.get(), frames.get()));
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));

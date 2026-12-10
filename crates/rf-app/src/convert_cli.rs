@@ -1,4 +1,4 @@
-//! `rustyfiles convert <files...> --to <format> [--quality 1-100] [--max <px>]`: the converter from a terminal or a script (step 1d of
+//! `rustyfiles convert <files...> --to <format> [--quality 1-100] [--max <px>] [--metadata remove|keep|nolocation] [--first-frame]`: the converter from a terminal or a script (step 1d of
 //! the converter's plan). The same work as the right-click menu's Convert (`rf_win::convert::pictures`): the new files go next to the
 //! originals and never replace a file. No window, no settings: it prints one line a file ("source -> new" or "source: why") where the
 //! caller reads (`state_api::write_out`), and exits 0 when every file was converted, 1 when some were not, 2 for a command it cannot
@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use rf_convert::{PictureFormat, PictureOptions, TextFormat};
+use rf_convert::{Metadata, PictureFormat, PictureOptions, TextFormat};
 
 pub const ARG: &str = "convert";
 
@@ -25,14 +25,17 @@ pub struct Job {
     pub format: Target,
     pub quality: u8,
     pub max_side: Option<u32>,
+    pub metadata: Metadata,
+    pub first_frame_only: bool,
 }
 
-const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|jxl|bmp|tif|gif|ico|qoi|md|html|txt> [--quality 1-100] [--max <pixels>]";
+const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|avif|jxl|bmp|tif|gif|ico|qoi|md|html|txt> [--quality 1-100] [--max <pixels>] [--metadata remove|keep|nolocation] [--first-frame]";
 
 /// Reads the words after `convert`. A format is named by its extension (`png`, `jpg`, `jpeg`, `tiff`, `jxl`…), in any case.
 pub fn parse(args: &[String]) -> Result<Job, String> {
     let mut files = Vec::new();
     let (mut format, mut quality, mut max_side) = (None, 90u8, None);
+    let (mut metadata, mut first_frame_only) = (Metadata::Remove, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
@@ -51,6 +54,16 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
                 let v = value("--max")?;
                 max_side = Some(v.parse::<u32>().ok().filter(|m| *m >= 1).ok_or_else(|| format!("--max takes a number of pixels, not {v}"))?);
             }
+            "--metadata" => {
+                let v = value("--metadata")?;
+                metadata = match v.to_ascii_lowercase().as_str() {
+                    "remove" | "none" => Metadata::Remove,
+                    "keep" | "all" => Metadata::Keep,
+                    "nolocation" | "no-location" => Metadata::KeepWithoutLocation,
+                    _ => return Err(format!("--metadata takes remove, keep or nolocation, not {v}")),
+                };
+            }
+            "--first-frame" => first_frame_only = true,
             s if s.starts_with("--") => return Err(format!("unknown option: {s}")),
             s => files.push(PathBuf::from(s)),
         }
@@ -59,7 +72,7 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
     if files.is_empty() {
         return Err("no files given".into());
     }
-    Ok(Job { files, format, quality, max_side })
+    Ok(Job { files, format, quality, max_side, metadata, first_frame_only })
 }
 
 /// Runs `rustyfiles convert …` (the words after `convert`). The exit code.
@@ -76,7 +89,7 @@ pub fn run(args: &[String]) -> i32 {
     let files: Vec<PathBuf> = job.files.iter().map(|f| if f.is_absolute() { f.clone() } else { here.join(f) }).collect();
     let outcomes = match job.format {
         Target::Picture(format) => {
-            let options = PictureOptions { quality: job.quality, max_side: job.max_side, ..PictureOptions::default() };
+            let options = PictureOptions { quality: job.quality, max_side: job.max_side, metadata: job.metadata, first_frame_only: job.first_frame_only, ..PictureOptions::default() };
             let never = AtomicBool::new(false);
             // (a file that is no picture is said as such, not as a picture that could not be read)
             let (pictures, others): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|f| rf_convert::is_picture(&rf_convert::ext_of(f)));
@@ -107,7 +120,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{Job, Target, parse};
-    use rf_convert::{PictureFormat, TextFormat};
+    use rf_convert::{Metadata, PictureFormat, TextFormat};
     use std::path::PathBuf;
 
     fn words(s: &str) -> Vec<String> {
@@ -118,7 +131,7 @@ mod tests {
     fn a_command_line_is_read_and_a_wrong_one_is_said() {
         assert_eq!(
             parse(&words("a.png b.heic --to JPG --quality 80 --max 1920")),
-            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920) })
+            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920), metadata: Metadata::Remove, first_frame_only: false })
         );
         assert_eq!(parse(&words("x.png --to .webp")).map(|j| (j.format, j.quality, j.max_side)), Ok((Target::Picture(PictureFormat::Webp), 90, None)));
         assert_eq!(parse(&words("notes.md --to HTML")).map(|j| j.format), Ok(Target::Text(TextFormat::Html)));
@@ -128,5 +141,8 @@ mod tests {
         assert!(parse(&words("x.png --to png --quality 0")).is_err());
         assert!(parse(&words("x.png --to png --quality")).is_err(), "a value missing at the end");
         assert!(parse(&words("x.png --to png --fast")).is_err());
+        let more = parse(&words("a.gif --to avif --metadata nolocation --first-frame")).unwrap();
+        assert_eq!((more.format, more.metadata, more.first_frame_only), (Target::Picture(PictureFormat::Avif), Metadata::KeepWithoutLocation, true));
+        assert!(parse(&words("a.jpg --to png --metadata maybe")).is_err());
     }
 }
