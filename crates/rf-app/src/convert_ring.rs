@@ -175,11 +175,17 @@ pub fn outer_radius(n: usize) -> f32 {
     (2.0 * mid - HOLE_R).clamp(HOLE_R + 74.0, 170.0)
 }
 
-/// Where a ring of `n` slices asked for at `at` is put so that all of it is inside a list of `size` (both in the list's own
-/// coordinates): moved in from the edges. Its parts past the list's edge could not be clicked (the user, 2026-12-10: "the JPEG at
-/// the top can't be clicked sometimes": it lay over the toolbar). A list smaller than the ring gets it in its middle.
+/// Half the side of the square a ring of `n` slices is drawn in: the ring, a held slice standing out, and a little room.
+pub fn box_half(n: usize) -> f32 {
+    outer_radius(n) + LIFT_PX + 6.0 + 4.0
+}
+
+/// Where a ring of `n` slices asked for at `at` is put so that all of it is inside the window (`size`, window coordinates): where it
+/// was asked for (the user, 2026-12-10: "open it exactly where I middle-clicked"), moved in only as far as the window's own edge
+/// needs, as nothing can be drawn past it. A window smaller than the ring gets it in its middle. (The ring is drawn on the window's
+/// top layer, so a part of it over the toolbar takes its clicks too.)
 pub fn fit_center(at: Point<Pixels>, size: Size<Pixels>, n: usize) -> Point<Pixels> {
-    let m = outer_radius(n) + LIFT_PX + 6.0 + 4.0;
+    let m = box_half(n);
     let fit = |v: f32, len: f32| if len < 2.0 * m { len / 2.0 } else { v.clamp(m, len - m) };
     point(px(fit(f32::from(at.x), f32::from(size.width))), px(fit(f32::from(at.y), f32::from(size.height))))
 }
@@ -245,15 +251,15 @@ fn stroke(points: &[Point<Pixels>], width: f32, closed: bool) -> Option<Path<Pix
 }
 
 impl Ring {
-    /// The ring drawn over the list, filling it (the centre is in the list's own coordinates). The caller asks for the next frame
+    /// The ring drawn around `at` (in its parent's coordinates; the parent's own size does not matter). The caller asks for the next frame
     /// while it is open and animations are on: the arrow keeps turning.
-    pub fn render(&self, p: &Palette) -> AnyElement {
+    pub fn render(&self, p: &Palette, at: Point<Pixels>) -> AnyElement {
         let n = self.targets.len();
         let outer = outer_radius(n);
         let animate = crate::settings::animations();
         let ms = if animate { self.opened.elapsed().as_secs_f32() * 1000.0 } else { 10_000.0 };
         let hot_ms = if animate { self.hot_since.elapsed().as_secs_f32() * 1000.0 } else { 10_000.0 };
-        let (cx_, cy_) = (f32::from(self.center.x), f32::from(self.center.y));
+        let (cx_, cy_) = (f32::from(at.x), f32::from(at.y));
         // the whole ring settles from a little smaller as it opens
         let grow = 0.86 + 0.14 * ease_out_back((ms / OPEN_MS).clamp(0.0, 1.0));
         let turn = if animate { (ms / TURN_MS) * TAU } else { 0.0 };
@@ -448,11 +454,11 @@ mod tests {
     }
 
     #[test]
-    fn a_ring_asked_for_near_an_edge_is_moved_inside_the_list() {
+    fn a_ring_stays_where_it_was_asked_for_unless_the_window_edge_cuts_it() {
         use gpui_kit::{point, px, size};
         let list = size(px(800.), px(600.));
         let m = outer_radius(12) + 18.0;
-        // near the top-left corner: pushed in
+        // near the top-left corner of the window: pushed in only as far as the window's edge needs
         let c = fit_center(point(px(30.), px(20.)), list, 12);
         assert_eq!((f32::from(c.x), f32::from(c.y)), (m, m));
         // in the middle: left where it was

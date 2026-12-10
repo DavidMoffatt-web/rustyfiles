@@ -937,6 +937,8 @@ pub struct FolderView {
     content_width: Pixels,
     /// The list's height at its last paint (the convert ring is kept inside it, `convert_ring::fit_center`).
     content_height: Pixels,
+    /// The window's size at the list's last paint (the convert ring is kept inside the window).
+    viewport: Size<Pixels>,
     /// Where the item area starts on screen (the probe's corner): the Column view's band is drawn from there (issue 263).
     content_origin: Point<Pixels>,
     pub(crate) entries: Vec<Entry>,
@@ -1297,6 +1299,7 @@ impl FolderView {
             // and they jumped to their size on the next (issue 607)
             content_width: LAST_CONTENT_WIDTH.with(|w| w.get()),
             content_height: px(0.),
+            viewport: Size::default(),
             content_origin: Point::default(),
             entries: Vec::new(),
             sorted_cache: None,
@@ -6683,7 +6686,7 @@ impl FolderView {
         if targets.is_empty() {
             return;
         }
-        let center = cr::fit_center(center, size(self.content_width, self.content_height), targets.len());
+        let center = cr::fit_center(center + self.content_origin, self.viewport, targets.len()) - self.content_origin;
         let r = &mut self.ring;
         r.show(cr::Ring::new(center, targets, serial, cr::Mode::Drag));
         gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::NONE);
@@ -6748,7 +6751,7 @@ impl FolderView {
             return false;
         }
         self.ring.serial += 1;
-        let center = cr::fit_center(at - self.content_origin, size(self.content_width, self.content_height), targets.len());
+        let center = cr::fit_center(at, self.viewport, targets.len()) - self.content_origin;
         self.ring.show(cr::Ring::new(center, targets, self.ring.serial, cr::Mode::Click));
         cx.notify();
         true
@@ -8140,6 +8143,7 @@ impl FolderView {
                 let changed = this.update(cx, |v, cx| {
                     v.content_origin = bounds.origin;
                     v.content_height = bounds.size.height;
+                    v.viewport = window.viewport_size();
                     let changed = v.content_width != bounds.size.width;
                     if changed {
                         v.content_width = bounds.size.width;
@@ -8379,7 +8383,8 @@ impl FolderView {
                         let inside = ev.bounds.contains(&ev.event.position);
                         let menu = &cx.global::<crate::settings::Settings>().menu;
                         let ring_on = menu.convert && menu.convert_ring;
-                        let (ring_owns, notify, wait) = if inside {
+                        // (an open ring takes the moves outside the list too: a slice may lie over the toolbar)
+                        let (ring_owns, notify, wait) = if inside || this.ring.open.is_some() {
                             this.ring_drag_move(ev.event.position - ev.bounds.origin, ev.drag(cx).paths(), ring_on)
                         } else {
                             (false, false, None)
@@ -8429,10 +8434,13 @@ impl FolderView {
                             window.request_animation_frame();
                         }
                         let click = r.mode == crate::convert_ring::Mode::Click;
+                        // on the window's top layer, in a square of its own: a slice over the toolbar is the ring's, not the toolbar's
+                        let half = crate::convert_ring::box_half(r.targets.len());
+                        let corner = self.content_origin + r.center - point(px(half), px(half));
+                        deferred(anchored().position(corner).child(
                         div()
                             .id("convert-ring")
-                            .absolute()
-                            .inset_0()
+                            .size(px(half * 2.))
                             .occlude()
                             .on_drop(cx.listener(|this, _: &ExternalPaths, window, cx| this.ring_drop(window, cx)))
                             .when(click, |d| {
@@ -8459,8 +8467,15 @@ impl FolderView {
                                     this.ring.end();
                                     cx.notify();
                                 }))
+                                // a press anywhere outside the ring's square puts it away
+                                .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                    this.ring.end();
+                                    cx.notify();
+                                }))
                             })
-                            .child(r.render(p))
+                            .child(r.render(p, point(px(half), px(half)))),
+                        ))
+                        .with_priority(2)
                     }))
                     // last child: painted over the list, so its clicks and drags come first. Shown
                     // while scrolling and fading out after, like File Explorer's on Windows 11,
