@@ -935,6 +935,8 @@ pub struct FolderView {
     auto_key: Option<auto_cols::Key>,
     pub(crate) grid_style: GridStyle,
     content_width: Pixels,
+    /// The list's height at its last paint (the convert ring is kept inside it, `convert_ring::fit_center`).
+    content_height: Pixels,
     /// Where the item area starts on screen (the probe's corner): the Column view's band is drawn from there (issue 263).
     content_origin: Point<Pixels>,
     pub(crate) entries: Vec<Entry>,
@@ -1294,6 +1296,7 @@ impl FolderView {
             // the width last measured: a new tab drawn first at a made-up width laid Home's tiles out in other columns for one frame,
             // and they jumped to their size on the next (issue 607)
             content_width: LAST_CONTENT_WIDTH.with(|w| w.get()),
+            content_height: px(0.),
             content_origin: Point::default(),
             entries: Vec::new(),
             sorted_cache: None,
@@ -6680,6 +6683,8 @@ impl FolderView {
         if targets.is_empty() {
             return;
         }
+        let center = cr::fit_center(center, size(self.content_width, self.content_height), targets.len());
+        let r = &mut self.ring;
         r.show(cr::Ring::new(center, targets, serial, cr::Mode::Drag));
         gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::NONE);
         cx.notify();
@@ -6743,7 +6748,8 @@ impl FolderView {
             return false;
         }
         self.ring.serial += 1;
-        self.ring.show(cr::Ring::new(at - self.content_origin, targets, self.ring.serial, cr::Mode::Click));
+        let center = cr::fit_center(at - self.content_origin, size(self.content_width, self.content_height), targets.len());
+        self.ring.show(cr::Ring::new(center, targets, self.ring.serial, cr::Mode::Click));
         cx.notify();
         true
     }
@@ -8133,6 +8139,7 @@ impl FolderView {
             move |bounds, window, cx| {
                 let changed = this.update(cx, |v, cx| {
                     v.content_origin = bounds.origin;
+                    v.content_height = bounds.size.height;
                     let changed = v.content_width != bounds.size.width;
                     if changed {
                         v.content_width = bounds.size.width;

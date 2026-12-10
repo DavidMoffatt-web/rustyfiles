@@ -175,6 +175,15 @@ pub fn outer_radius(n: usize) -> f32 {
     (2.0 * mid - HOLE_R).clamp(HOLE_R + 74.0, 170.0)
 }
 
+/// Where a ring of `n` slices asked for at `at` is put so that all of it is inside a list of `size` (both in the list's own
+/// coordinates): moved in from the edges. Its parts past the list's edge could not be clicked (the user, 2026-12-10: "the JPEG at
+/// the top can't be clicked sometimes": it lay over the toolbar). A list smaller than the ring gets it in its middle.
+pub fn fit_center(at: Point<Pixels>, size: Size<Pixels>, n: usize) -> Point<Pixels> {
+    let m = outer_radius(n) + LIFT_PX + 6.0 + 4.0;
+    let fit = |v: f32, len: f32| if len < 2.0 * m { len / 2.0 } else { v.clamp(m, len - m) };
+    point(px(fit(f32::from(at.x), f32::from(size.width))), px(fit(f32::from(at.y), f32::from(size.height))))
+}
+
 /// The angle of the middle of slice `i` of `n` (radians, 0 = right, growing clockwise on the screen), the first at the top.
 pub fn angle(i: usize, n: usize) -> f32 {
     -PI / 2.0 + i as f32 * TAU / n.max(1) as f32
@@ -250,6 +259,8 @@ impl Ring {
         let turn = if animate { (ms / TURN_MS) * TAU } else { 0.0 };
         let hot = self.hot;
         let lift = LIFT_PX * ease_out_cubic(hot_ms / 110.0);
+        // the disc in the hole pops up as the ring opens
+        let pop = ease_out_back((ms / (OPEN_MS * 0.8)).clamp(0.0, 1.0));
         // held on one slice: the others step back (thinner, fainter) and the held one shows a gear
         let real_hot_ms = self.hot_since.elapsed().as_secs_f32() * 1000.0;
         let arm = if hot.is_none() || real_hot_ms < HOLD_MS {
@@ -263,6 +274,8 @@ impl Ring {
         let surface = p.card_bg;
         let line = p.border;
         let accent = p.accent;
+        // the hole hides what is under it, a shade darker than the slices: an empty ring, not a window onto the list
+        let hole = p.content_bg;
         let shadow = gpui_kit::black().opacity(if p.dark { 0.35 } else { 0.14 });
 
         let painter = canvas(
@@ -270,6 +283,14 @@ impl Ring {
             move |bounds, _, window, _| {
                 let o = (f32::from(bounds.origin.x) + cx_, f32::from(bounds.origin.y) + cy_);
                 let step = TAU / n.max(1) as f32;
+                let open = ease_out_cubic(ms / OPEN_MS);
+                if open > 0.0 {
+                    let mut pts = Vec::new();
+                    arc(o, (HOLE_R - GAP_PX) * grow, 0.0, TAU, &mut pts);
+                    if let Some(path) = fill(&pts) {
+                        window.paint_path(path, hole.opacity(0.94 * open));
+                    }
+                }
                 for i in 0..n {
                     let t = slice_progress(i, ms);
                     if t <= 0.0 {
@@ -302,7 +323,6 @@ impl Ring {
                     }
                 }
                 // the arrow circling the disc: three quarters of a circle and a head at its leading end
-                let open = ease_out_cubic(ms / OPEN_MS);
                 if open > 0.0 {
                     let a0 = turn;
                     let a1 = turn + 1.5 * PI * open;
@@ -322,6 +342,27 @@ impl Ring {
                     ];
                     if let Some(path) = fill(&head) {
                         window.paint_path(path, accent.opacity(open));
+                    }
+                }
+                // the disc in the middle, and a filled zap on it (the icon set's zap is only an outline)
+                let r = DISC_R * pop.max(0.0);
+                if r > 1.0 {
+                    let mut pts = Vec::new();
+                    arc(o, r, 0.0, TAU, &mut pts);
+                    if let Some(path) = fill(&pts) {
+                        window.paint_path(path, surface);
+                    }
+                    if let Some(path) = stroke(&pts, 1.0, true) {
+                        window.paint_path(path, line);
+                    }
+                    // Lucide's zap on its 24 px grid, as one polygon, drawn 20 px high
+                    let s = 20.0 / 24.0 * pop.clamp(0.0, 1.0);
+                    let zap: Vec<Point<Pixels>> = [(13.0, 2.0), (3.0, 14.0), (12.0, 14.0), (11.0, 22.0), (21.0, 10.0), (12.0, 10.0)]
+                        .iter()
+                        .map(|(x, y)| point(px(o.0 + (x - 12.0) * s), px(o.1 + (y - 12.0) * s)))
+                        .collect();
+                    if let Some(path) = fill(&zap) {
+                        window.paint_path(path, accent);
                     }
                 }
             },
@@ -371,31 +412,13 @@ impl Ring {
             );
         }
 
-        // the disc in the hole, with the zap
-        let pop = ease_out_back((ms / (OPEN_MS * 0.8)).clamp(0.0, 1.0));
-        let r = DISC_R * pop.max(0.01);
-        let disc = div()
-            .absolute()
-            .left(px(cx_ - r))
-            .top(px(cy_ - r))
-            .size(px(r * 2.))
-            .rounded_full()
-            .bg(surface)
-            .border_1()
-            .border_color(line)
-            .shadow_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Icon::new(L::Zap).size(px(18. * pop.clamp(0.0, 1.0))).text_color(accent));
-
-        div().absolute().inset_0().child(painter).children(labels).child(disc).into_any_element()
+        div().absolute().inset_0().child(painter).children(labels).into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{HOLE_R, ease_out_back, hit, outer_radius, slice_progress};
+    use super::{HOLE_R, ease_out_back, fit_center, hit, outer_radius, slice_progress};
 
     #[test]
     fn the_first_slice_is_at_the_top_and_the_pointer_picks_the_nearest() {
@@ -422,6 +445,22 @@ mod tests {
         assert!(outer_radius(3) >= HOLE_R + 74.0);
         assert!(outer_radius(12) > outer_radius(6));
         assert_eq!(outer_radius(40), 170.0);
+    }
+
+    #[test]
+    fn a_ring_asked_for_near_an_edge_is_moved_inside_the_list() {
+        use gpui_kit::{point, px, size};
+        let list = size(px(800.), px(600.));
+        let m = outer_radius(12) + 18.0;
+        // near the top-left corner: pushed in
+        let c = fit_center(point(px(30.), px(20.)), list, 12);
+        assert_eq!((f32::from(c.x), f32::from(c.y)), (m, m));
+        // in the middle: left where it was
+        let c = fit_center(point(px(400.), px(300.)), list, 12);
+        assert_eq!((f32::from(c.x), f32::from(c.y)), (400., 300.));
+        // a list too small for the ring: its middle
+        let c = fit_center(point(px(10.), px(10.)), size(px(200.), px(150.)), 12);
+        assert_eq!((f32::from(c.x), f32::from(c.y)), (100., 75.));
     }
 
     #[test]
