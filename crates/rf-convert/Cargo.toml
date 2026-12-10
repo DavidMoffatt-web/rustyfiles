@@ -12,6 +12,13 @@ image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ic
 rf-jxl = { path = "../rf-jxl" }
 # (Markdown as GitHub writes it, for the text conversions; already in the tree through gpui-component)
 markdown = "1.0.0"
+# the audio converter (audio.rs): symphonia reads MP3, AAC/M4A, ALAC, FLAC, WAV, AIFF and Ogg Vorbis (already in the tree through
+# filmcraft); filmcraft-opus (the revision rf-player uses) is the pure Rust Opus decoder; flacenc writes FLAC; lofty carries the
+# title, artist, album and cover from the source's tags to the result
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "alac", "flac", "pcm", "vorbis", "isomp4", "ogg", "wav", "aiff"] }
+filmcraft-opus.workspace = true
+flacenc = { version = "0.5", default-features = false }
+lofty = "0.26"
 
 [dev-dependencies]
 # (the reference decoder for our own JPEG XL files, as in rf-jxl's tests)
