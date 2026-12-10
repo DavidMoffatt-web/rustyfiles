@@ -1460,6 +1460,9 @@ pub const EN: &[(&str, &str)] = &[
     ("DirectLook arka planda çalışır ve Windows başladığında açılır (bildirim alanında simge); rustyfiles kapalıyken de", "DirectLook keeps running in the background and opens when Windows starts (icon in the notification area), even while rustyfiles is closed"),
     ("directlook.toml: look_ext_blocklist (ör. \".insv;.iso\")", "directlook.toml: look_ext_blocklist (e.g. \".insv;.iso\")"),
     ("DirectLook", "DirectLook"),
+    // Turkish is missing for these two: the English stands in both places (see the pull request)
+    ("Open pictures in DirectLook", "Open pictures in DirectLook"),
+    ("A double click or Enter on a picture shows it in the preview window instead of the system's photo viewer; its arrows then step through the folder.", "A double click or Enter on a picture shows it in the preview window instead of the system's photo viewer; its arrows then step through the folder."),
     ("Disk kullanımı", "Disk usage"),
     ("Disk kullanımını göster", "Show disk usage"),
     ("Disk kullanımı hesaplanıyor…", "Working out disk usage…"),

@@ -4788,6 +4788,18 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     if !enabled {
         return v;
     }
+    // Opening a picture with a double click: the system's photo viewer was opening instead, and the arrows of the preview window
+    // are how a folder of pictures gets flipped through (asked for)
+    let po = s.look_pictures_open;
+    v.push(card(
+        p,
+        L::Image,
+        t!("Open pictures in DirectLook"),
+        Some(t!(
+            "A double click or Enter on a picture shows it in the preview window instead of the system's photo viewer; its arrows then step through the folder."
+        )),
+        switch("dl-pictures-open", p, po, move |_, cx| settings::update(cx, |s| s.look_pictures_open = !po)),
+    ));
     v.push(card(
         p,
         L::Monitor,

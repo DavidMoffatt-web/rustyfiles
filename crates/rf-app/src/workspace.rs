@@ -825,6 +825,27 @@ fn look_pair(selection: &[(PathBuf, bool)], inside_archive: impl Fn(&Path) -> bo
     }
 }
 
+/// True for a picture that a double click or Enter should show in DirectLook (Settings → DirectLook → "Open pictures in
+/// DirectLook") instead of handing it to the system's photo viewer, whose arrows only walk the folder it was given.
+pub(crate) fn opens_in_look(path: &std::path::Path, cx: &App) -> bool {
+    let s = cx.global::<crate::settings::Settings>();
+    s.look_pictures_open
+        && s.directlook_enabled
+        && path
+            .extension()
+            .map(|x| x.to_string_lossy().to_lowercase())
+            .is_some_and(|x| crate::look::viewers::image::EXTENSIONS.contains(&x.as_str()))
+}
+
+/// Shows `path` in DirectLook the way Space does (`toggle_quick_look`): the list keeps its item selected, and the arrows in the
+/// preview — the keys and the ones on the picture — step to the items beside it. For `opens_in_look`.
+pub(crate) fn open_in_quick_look(path: PathBuf, size: u64) {
+    *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
+    // an item inside an archive is extracted first
+    crate::archive_view::look_send(path, size, false);
+    crate::folder_view::QUICK_LOOK_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Whether any non-picker main browser window is currently open.
 pub(crate) fn has_browser_window(cx: &App) -> bool {
     let open = cx.windows();
