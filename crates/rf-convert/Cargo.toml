@@ -21,6 +21,13 @@ serde.workspace = true
 png = "0.18"
 # (lossy and animated WebP: pure safe Rust, MIT/Apache, no dependencies of its own; image-webp writes lossless stills only)
 webp-lossy = { version = "0.2", features = ["vp8l"] }
+# the audio converter (audio.rs): symphonia reads MP3, AAC/M4A, ALAC, FLAC, WAV, AIFF and Ogg Vorbis (already in the tree through
+# filmcraft); filmcraft-opus (the revision rf-player uses) is the pure Rust Opus decoder; flacenc writes FLAC; lofty carries the
+# title, artist, album and cover from the source's tags to the result
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "alac", "flac", "pcm", "vorbis", "isomp4", "ogg", "wav", "aiff"] }
+filmcraft-opus.workspace = true
+flacenc = { version = "0.5", default-features = false }
+lofty = "0.26"
 
 [dev-dependencies]
 # (the reference decoder for our own JPEG XL files, as in rf-jxl's tests)
