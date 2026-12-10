@@ -413,6 +413,12 @@ fn save_shortcut_com(path: &Path, d: &crate::ShortcutDetails) -> windows::core::
         link.SetIconLocation(PCWSTR(wide_str(&d.icon).as_ptr()), d.icon_index)?;
         if let Ok(dl) = link.cast::<IShellLinkDataList>() {
             let flags = dl.GetFlags()?;
+            // The pipe takes requests from any program of this user, so the elevated helper never makes a shortcut start as
+            // administrator when it did not before: that would let such a program have a shortcut of every user run elevated. It may
+            // keep the flag or take it off.
+            if d.run_as_admin && flags & SLDF_RUNAS_USER == 0 {
+                return Err(windows::core::Error::new(windows::Win32::Foundation::E_ACCESSDENIED, "run as administrator is not turned on through the helper"));
+            }
             let want = if d.run_as_admin { flags | SLDF_RUNAS_USER } else { flags & !SLDF_RUNAS_USER };
             if want != flags {
                 dl.SetFlags(want)?;
