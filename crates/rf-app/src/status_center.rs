@@ -1634,6 +1634,40 @@ pub fn convert_texts(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_
     });
 }
 
+/// Tables and data (CSV, TSV, XLSX, XLS, ODS, JSON) into another table format or an HTML or Markdown table, each beside itself
+/// (`rf_convert::convert_table_file`, run in a helper process per file: see `convert_table`). A file is its share of the bar; the
+/// ones that could not be converted are said at the end, as for pictures.
+pub fn convert_tables(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::TableFormat, options: rf_convert::TableOptions) {
+    let title = format!("{} {} → {}", t!("Dönüştürülüyor:"), named(&sources), format.label());
+    let (reread, noted) = reread_after();
+    start_with(cx, title, move |t| {
+        noted.note_made(&sources.iter().filter_map(|p| p.parent().map(|d| d.to_path_buf())).collect::<Vec<_>>());
+        let mut failed: Vec<(String, String)> = Vec::new();
+        let n = sources.len() as u32;
+        for (i, source) in sources.iter().enumerate() {
+            if t.cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            (t.on_progress)(n, i as u32, Some(rf_core::history::display_name(source)));
+            match crate::convert_table::convert_file(source, format, &options, &t.cancel) {
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(false),
+                Err(e) => {
+                    log::warn!("convert to {}: {}: {e:#}", format.label(), source.display());
+                    failed.push((rf_core::history::display_name(source), format!("{e:#}")));
+                }
+            }
+        }
+        match failed.first() {
+            Some((name, why)) => anyhow::bail!(
+                "{}",
+                t!("{n} dosya dönüştürülemedi. İlki: {name}: {why}").replace("{n}", &failed.len().to_string()).replace("{name}", name).replace("{why}", why)
+            ),
+            None => Ok(true),
+        }
+    }, Some(Box::new(move |_, cx: &mut App| reread(cx))));
+}
+
 /// A place only Windows' own engine reaches: an item of a shell folder (a phone's, `::{...}`) or of an FTP server.
 fn is_shell_name(p: &std::path::Path) -> bool {
     p.to_string_lossy().starts_with("::") || rf_win::ftp::is_ftp(p)

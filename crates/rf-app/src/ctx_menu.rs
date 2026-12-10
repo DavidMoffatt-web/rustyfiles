@@ -666,6 +666,12 @@ impl FolderView {
                 let text_targets = text_convert_targets(items);
                 if !text_targets.is_empty() {
                     v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), text_convert_menu(items, &text_targets)));
+                } else {
+                    // tables and data: CSV, XLSX, ODS, JSON... into one another, or into an HTML or a Markdown table
+                    let table_targets = table_convert_targets(items);
+                    if !table_targets.is_empty() {
+                        v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), table_convert_menu(items, &table_targets)));
+                    }
                 }
             }
         }
@@ -1277,6 +1283,56 @@ fn archive_convert_targets(items: &[PathBuf]) -> Vec<rf_archive::Format> {
 fn text_convert_targets(items: &[PathBuf]) -> Vec<rf_convert::TextFormat> {
     let exts: Vec<String> = items.iter().map(|p| rf_convert::ext_of(p)).collect();
     rf_convert::text_targets(exts.iter().map(String::as_str))
+}
+
+/// The table formats the selection `items` can be turned into (`rf_convert::table_targets`); empty when one of them is no table file.
+fn table_convert_targets(items: &[PathBuf]) -> Vec<rf_convert::TableFormat> {
+    let exts: Vec<String> = items.iter().map(|p| rf_convert::ext_of(p)).collect();
+    rf_convert::table_targets(exts.iter().map(String::as_str))
+}
+
+/// The "Dönüştür" submenu of tables: one row a target format. A click converts every selected file beside itself; with Shift held
+/// the formats that have a choice (CSV's separator, JSON's layout) ask first. The last row says so.
+fn table_convert_menu(items: &[PathBuf], targets: &[rf_convert::TableFormat]) -> Vec<Item> {
+    use rf_convert::TableFormat as F;
+    let mut rows: Vec<Item> = targets
+        .iter()
+        .map(|&format| {
+            let items = items.to_vec();
+            Item::action(format.label().to_string(), icon(L::FileSpreadsheet), move |window, cx| {
+                if shift_down() && matches!(format, F::Csv | F::Json) {
+                    table_options_dialog(items.clone(), format, window, cx);
+                } else {
+                    crate::status_center::convert_tables(cx, items.clone(), format, rf_convert::TableOptions::default());
+                }
+            })
+        })
+        .collect();
+    rows.push(Item::Separator);
+    rows.push(Item::action(t!("Shift+tık: seçenekler"), MenuIcon::None, |_, _| {}).enabled(false));
+    rows
+}
+
+/// Shift+click on CSV or JSON in a table's "Dönüştür": the separator or the layout, then the conversion.
+fn table_options_dialog(items: Vec<PathBuf>, format: rf_convert::TableFormat, window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Choice, Kind};
+    let pick = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let (label, options): (SharedString, Vec<SharedString>) = if format == rf_convert::TableFormat::Csv {
+        (t!("Ayırıcı").into(), vec![t!("Virgül (,)").into(), t!("Noktalı virgül (;)").into()])
+    } else {
+        (t!("Düzen").into(), vec![t!("Girintili").into(), t!("Tek satır").into()])
+    };
+    let choices = vec![Choice { label, options, selected: pick.clone() }];
+    let title = t!("{format} biçimine dönüştür").replace("{format}", format.label());
+    let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
+    let go = Button::new(t!("Dönüştür"), Kind::Primary, move |_, _, cx| {
+        let second = pick.get() == 1;
+        let options = rf_convert::TableOptions { semicolon: second && format == rf_convert::TableFormat::Csv, compact_json: second && format == rf_convert::TableFormat::Json };
+        crate::status_center::convert_tables(cx, items.clone(), format, options);
+        Ok(())
+    });
+    let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
+    crate::prompt::show_with(title, Some(message), None, choices, vec![go, cancel], window, cx);
 }
 
 fn text_convert_menu(items: &[PathBuf], targets: &[rf_convert::TextFormat]) -> Vec<Item> {

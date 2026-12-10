@@ -5,6 +5,7 @@ mod admin_helper;
 mod torrent_choice;
 mod state_api;
 mod convert_cli;
+mod convert_table;
 mod aliases;
 mod app_icon;
 mod background;
@@ -716,6 +717,11 @@ pub fn main() {
     if std::env::args().nth(1).as_deref() == Some(convert_cli::ARG) {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(convert_cli::run(&rest));
+    }
+    // `--table-helper <file> <format>`: one table file converted in a process of its own, nothing else (see convert_table)
+    if convert_table::is_arg(std::env::args().nth(1).as_deref()) {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(convert_table::run(&rest));
     }
     // `--shell-probe`: what the shell host finds, windowless and read-only, before anything else is done (see shell::probe)
     if std::env::args().nth(1).as_deref() == Some(shell::probe::ARG) {
