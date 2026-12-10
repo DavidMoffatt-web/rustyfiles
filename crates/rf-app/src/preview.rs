@@ -155,7 +155,50 @@ fn is_rich(e: &Entry) -> bool {
 
 fn is_text_like(e: &Entry) -> bool {
     matches!(icons::category(e), Category::Code | Category::Text)
-        || matches!(&*e.ext, "csv" | "gitignore" | "env" | "editorconfig" | "gitattributes" | "srt")
+        || is_table(e)
+        || matches!(&*e.ext, "gitignore" | "env" | "editorconfig" | "gitattributes" | "srt")
+}
+
+/// Separated values, shown as a table (the user, 2026-12-10: "our preview pane doesn't support CSV": it showed the raw lines).
+fn is_table(e: &Entry) -> bool {
+    matches!(&*e.ext, "csv" | "tsv" | "tab" | "psv")
+}
+
+/// The head of a CSV / TSV as a small table: the first row as the header, long cells cut, the columns as wide as their text (to a
+/// limit), the whole sideways-scrollable. DirectLook's own parser and separator guess (comma, semicolon, tab, bar).
+fn table_preview(id: &'static str, text: &str, ext: &str, p: &Palette) -> AnyElement {
+    use crate::look::viewers::csv::{detect, parse};
+    const ROWS: usize = 60;
+    const COLS: usize = 12;
+    const CELL_CHARS: usize = 24;
+    let text = text.trim_start_matches('\u{feff}');
+    let sep = if ext == "tsv" || ext == "tab" { '\t' } else { detect(text) };
+    let (rows, _) = parse(text, sep, ROWS);
+    let cut = |s: &str| -> String {
+        let s = s.trim();
+        if s.chars().count() > CELL_CHARS { format!("{}…", s.chars().take(CELL_CHARS - 1).collect::<String>()) } else { s.to_string() }
+    };
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0).min(COLS);
+    let widths: Vec<f32> = (0..cols)
+        .map(|c| {
+            let chars = rows.iter().filter_map(|r| r.get(c)).map(|f| cut(f).chars().count()).max().unwrap_or(1).max(2);
+            chars as f32 * 7.0 + 16.0
+        })
+        .collect();
+    let mut table = v_flex();
+    for (ri, row) in rows.iter().enumerate() {
+        let head = ri == 0;
+        let mut line = h_flex()
+            .when(head, |d| d.border_b_1().border_color(p.border).font_weight(FontWeight::SEMIBOLD).text_color(p.text))
+            .when(!head, |d| d.text_color(p.text_secondary))
+            .when(!head && ri % 2 == 0, |d| d.bg(p.hover));
+        for (c, w) in widths.iter().enumerate() {
+            let cell = row.get(c).map(|f| cut(f)).unwrap_or_default();
+            line = line.child(div().w(px(*w)).flex_shrink_0().px(px(8.)).py(px(3.)).whitespace_nowrap().overflow_hidden().child(cell));
+        }
+        table = table.child(line);
+    }
+    div().id(id).w_full().overflow_x_scroll().child(table).into_any_element()
 }
 
 impl Preview {
@@ -274,7 +317,8 @@ impl Preview {
                 .bg(p.content_bg)
                 .text_sm()
                 // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
-                .when(!is_markdown(&e), |d| d.font_family("Cascadia Mono").child(crate::look::viewers::rtl_markdown::plain_text(&text, window, cx)))
+                .when(is_table(&e), |d| d.child(table_preview("ql-table", &text, &e.ext, &p)))
+                .when(!is_markdown(&e) && !is_table(&e), |d| d.font_family("Cascadia Mono").child(crate::look::viewers::rtl_markdown::plain_text(&text, window, cx)))
                 .when(is_markdown(&e), |d| d.child(gpui_kit::component::text::TextView::markdown("ql-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions())))
                 .into_any_element()
         } else {
@@ -1207,7 +1251,8 @@ impl Render for Preview {
                         .border_color(p.border)
                         .text_xs()
                         // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
-                        .when(!md, |d| d.font_family("Cascadia Mono").text_color(p.text_secondary).child(crate::look::viewers::rtl_markdown::plain_text(text, window, cx)))
+                        .when(is_table(&e), |d| d.p_0().child(table_preview("pv-table", text, &e.ext, &p)))
+                        .when(!md && !is_table(&e), |d| d.font_family("Cascadia Mono").text_color(p.text_secondary).child(crate::look::viewers::rtl_markdown::plain_text(text, window, cx)))
                         .when(md, |d| d.child(gpui_kit::component::text::TextView::markdown("pv-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions()))),
                 );
             }
