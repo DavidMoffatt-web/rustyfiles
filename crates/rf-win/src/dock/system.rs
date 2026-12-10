@@ -98,6 +98,9 @@ pub enum SystemEvent {
     ThemeChanged,
     /// A full-screen application came to the front on the primary monitor (`true`) or left it (`false`).
     Fullscreen(bool),
+    /// A window focus or size change arrived that may affect full-screen state on a secondary monitor
+    /// (sent only while [`watch_all_monitors`] is on and the primary monitor's own state did not change).
+    FullscreenHint,
     /// The system time or time zone changed, or the machine woke up: show the clock again.
     TimeChanged,
     /// The shell window came, went or is another one (Explorer closed, restarted or replaced), and the mode is now this. Sent from the
@@ -176,6 +179,32 @@ pub fn watch_all_monitors(on: bool) {
 
 /// The system window (0: there is none), so that the host's thread can wake it.
 static SYSTEM_WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// Coalesces bursts of WinEvent full-screen hints into at most one queued `WM_CHECK_FULLSCREEN`.
+static FS_CHECK_QUEUED: AtomicBool = AtomicBool::new(false);
+/// True while any monitor currently has a full-screen application in front (so a foreground resize may be exiting full screen).
+static ANY_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
+/// Updates whether any dock monitor currently has a full-screen application in front.
+pub fn set_any_fullscreen(on: bool) {
+    ANY_FULLSCREEN.store(on, Ordering::Relaxed);
+}
+
+/// Asks the dock system thread to re-check full-screen state immediately (coalesced, non-blocking).
+pub fn check_fullscreen_now() {
+    request_fullscreen_check();
+}
+
+fn request_fullscreen_check() {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+    let h = SYSTEM_WINDOW.load(Ordering::SeqCst);
+    if h != 0 && !FS_CHECK_QUEUED.swap(true, Ordering::AcqRel) {
+        // SAFETY: posting to a window of this process; if it is gone the post fails and nothing happens.
+        if unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_CHECK_FULLSCREEN, WPARAM(0), LPARAM(0)) }.is_err() {
+            FS_CHECK_QUEUED.store(false, Ordering::Release);
+        }
+    }
+}
 
 fn edge_band() -> Option<Rect> {
     *EDGE.lock().unwrap_or_else(|p| p.into_inner())
@@ -271,6 +300,7 @@ fn other_bands_plan(held: &[String], want: &[(String, i32)], present: &[String])
     (go, come)
 }
 
+const WM_CHECK_FULLSCREEN: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
 const WM_RESERVE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 /// The message the system sends the toolbar's window about toolbars (`uCallbackMessage`).
 const WM_BAR: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
@@ -976,12 +1006,77 @@ fn watch_shell(ctx: &mut Ctx, cause: Cause) {
     }
 }
 
+const WS_CHILD_BIT: u32 = 0x4000_0000;
+
+/// Pure filter for `EVENT_OBJECT_LOCATIONCHANGE` on the foreground window: skips ordinary window drags with zero
+/// `PostMessageW` traffic, and wakes full-screen checking immediately when a window covers its monitor (e.g. F11,
+/// YouTube full screen, or DXGI full-screen restore) or resizes while a full-screen app is already active.
+fn location_change_may_toggle_fullscreen(any_fullscreen: bool, style: u32, window_rect: Rect, monitor_rect: Rect) -> bool {
+    if any_fullscreen {
+        return true;
+    }
+    if style & WS_CHILD_BIT != 0 || super::fullscreen::has_maximized_frame(style) {
+        return false;
+    }
+    monitor_rect.width() > 0 && monitor_rect.height() > 0 && window_rect.covers(&monitor_rect)
+}
+
+unsafe extern "system" fn on_fullscreen_event(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    hwnd: windows::Win32::Foundation::HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EVENT_OBJECT_LOCATIONCHANGE, GWL_STYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    };
+    if id_object != 0 || id_child != 0 || hwnd.is_invalid() {
+        return;
+    }
+    if event == EVENT_OBJECT_LOCATIONCHANGE {
+        if unsafe { GetForegroundWindow() } != hwnd {
+            return;
+        }
+        if !ANY_FULLSCREEN.load(Ordering::Relaxed) {
+            let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+            if style & WS_CHILD_BIT != 0 || super::fullscreen::has_maximized_frame(style) {
+                return;
+            }
+            let mut wr = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut wr) }.is_err() {
+                return;
+            }
+            let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) };
+            if hmon.is_invalid() {
+                return;
+            }
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !unsafe { GetMonitorInfoW(hmon, &mut mi) }.as_bool() {
+                return;
+            }
+            if !location_change_may_toggle_fullscreen(false, style, rect_of(wr), rect_of(mi.rcMonitor)) {
+                return;
+            }
+        }
+    }
+    request_fullscreen_check();
+}
+
 fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DispatchMessageW, GetMessageW, MSG, RegisterClassExW, SetTimer, TranslateMessage, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        CreateWindowExW, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+        EVENT_SYSTEM_MINIMIZESTART, GetMessageW, MSG, RegisterClassExW, SetTimer, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+        WINEVENT_SKIPOWNPROCESS, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows::core::w;
+    let _aware = Aware::enter();
     unsafe {
         let hinst = match GetModuleHandleW(None) {
             Ok(h) => h,
@@ -1006,11 +1101,27 @@ fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
         };
         SetTimer(Some(hwnd), TIMER_POLL, POLL_MS, None);
         SYSTEM_WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
+        // Event-driven full-screen detection on this existing message loop (zero new threads): reacts immediately on
+        // Alt+Tab, minimize/restore, and full-screen resize instead of waiting up to POLL_MS (500 ms) in shell mode.
+        let fs_ranges = [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+            (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
+        ];
+        let fs_hooks: Vec<_> = fs_ranges
+            .iter()
+            .map(|&(a, b)| SetWinEventHook(a, b, None, Some(on_fullscreen_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS))
+            .collect();
         let _ = tx.send(Ok(hwnd.0 as isize));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        for h in fs_hooks {
+            if !h.is_invalid() {
+                let _ = UnhookWinEvent(h);
+            }
         }
     }
 }
@@ -1043,6 +1154,8 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             // (the band is given back: want None)
             SYSTEM_WINDOW.store(0, Ordering::SeqCst);
+            FS_CHECK_QUEUED.store(false, Ordering::Release);
+            ANY_FULLSCREEN.store(false, Ordering::Relaxed);
             ctx.band.apply(&mut RealBar::home(hwnd, DockEdge::Bottom), None, None);
             for mut o in std::mem::take(&mut ctx.others) {
                 let other = windows::Win32::Foundation::HWND(o.hwnd as *mut _);
@@ -1094,6 +1207,13 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             return LRESULT(0);
         }
         match msg {
+            WM_CHECK_FULLSCREEN => {
+                FS_CHECK_QUEUED.store(false, Ordering::Release);
+                if !check_fullscreen(ctx) && WATCH_ALL.load(Ordering::Relaxed) {
+                    ctx.emit(SystemEvent::FullscreenHint);
+                }
+                LRESULT(0)
+            }
             WM_RESERVE => {
                 apply_reservation(hwnd, ctx);
                 // the host took or gave back the bottom edge (beside Explorer, or by itself with no shell: the own band): the islands are
@@ -1113,7 +1233,9 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                         apply_reservation(hwnd, ctx);
                         schedule_layout(ctx);
                     }
-                    2 => check_fullscreen(ctx),
+                    2 => {
+                        let _ = check_fullscreen(ctx);
+                    }
                     _ => {}
                 }
                 LRESULT(0)
@@ -1168,7 +1290,7 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                         apply_reservation(hwnd, ctx);
                     }
                     TIMER_POLL => {
-                        check_fullscreen(ctx);
+                        let _ = check_fullscreen(ctx);
                         ctx.ticks = ctx.ticks.wrapping_add(1);
                         // every 2 s: a DPI change does not always come with a message to a window that is not shown
                         if ctx.ticks.is_multiple_of(4) {
@@ -1219,11 +1341,16 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
     }
 }
 
-fn check_fullscreen(ctx: &mut Ctx) {
+fn check_fullscreen(ctx: &mut Ctx) -> bool {
     let now = super::fullscreen::on_primary();
     if ctx.fullscreen.swap(now, Ordering::Relaxed) != now {
+        if now {
+            ANY_FULLSCREEN.store(true, Ordering::Relaxed);
+        }
         ctx.emit(SystemEvent::Fullscreen(now));
+        return true;
     }
+    false
 }
 
 #[cfg(test)]
@@ -1320,6 +1447,21 @@ mod tests {
     fn events_are_comparable_and_small() {
         assert_eq!(SystemEvent::Fullscreen(true), SystemEvent::Fullscreen(true));
         assert_ne!(SystemEvent::Fullscreen(true), SystemEvent::Fullscreen(false));
+        assert_eq!(SystemEvent::FullscreenHint, SystemEvent::FullscreenHint);
         assert!(size_of::<SystemEvent>() <= 2);
+    }
+
+    #[test]
+    fn location_change_filter_skips_ordinary_drags_and_catches_fullscreen_transitions() {
+        let mon = Rect::new(0, 0, 2560, 1440);
+        let dragged = Rect::new(200, 120, 1400, 920);
+        let borderless = 0x9600_0000u32; // WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
+        let max_frame = 0x1504_0000u32; // WS_VISIBLE | WS_MAXIMIZE | WS_THICKFRAME
+
+        assert!(!location_change_may_toggle_fullscreen(false, borderless, dragged, mon), "dragging a window must not wake full-screen checks");
+        assert!(!location_change_may_toggle_fullscreen(false, WS_CHILD_BIT, mon, mon), "child windows are ignored");
+        assert!(!location_change_may_toggle_fullscreen(false, max_frame, mon, mon), "ordinary maximised windows are ignored");
+        assert!(location_change_may_toggle_fullscreen(false, borderless, mon, mon), "covering the monitor wakes full-screen checks immediately");
+        assert!(location_change_may_toggle_fullscreen(true, borderless, dragged, mon), "leaving full screen wakes full-screen checks immediately");
     }
 }

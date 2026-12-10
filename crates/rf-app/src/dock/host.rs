@@ -976,6 +976,7 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     super::corners::refresh(cx);
     super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
+    rf_win::dock::system::set_any_fullscreen(any_fullscreen(cx));
 }
 
 /// Per-monitor inputs for the maximised-dock backdrop animator (`band_backdrop.rs`).
@@ -1040,6 +1041,8 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
             Some(super::band_backdrop::MonInput {
                 mon: d.id,
                 wanted,
+                fullscreen: d.fullscreen,
+                monitor_rect: area,
                 read_pending,
                 style,
                 dark: effective_dark,
@@ -1359,6 +1362,9 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                 d.fullscreen = hidden_for_fullscreen(on, d.peek_until, Instant::now());
             }
             apply_visibility(MonId::HOME, cx);
+            look_for_fullscreen(cx);
+        }
+        SystemEvent::FullscreenHint => {
             look_for_fullscreen(cx);
         }
         SystemEvent::ShellChanged(mode) => crate::shell::live::on_shell_changed(mode, cx),
