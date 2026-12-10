@@ -148,6 +148,8 @@ pub struct Workspace {
     shelf_open: bool,
     address: Entity<InputState>,
     editing_address: bool,
+    /// Location shown when inline address editing started, so any navigation away refreshes the bar.
+    address_edit_loc: Option<Location>,
     /// The Omnibar is in search mode (Ctrl+F / its search button) instead of showing the path.
     search_mode: bool,
     /// The search runs over every indexed drive (issue 736) instead of the tab's folder: the
@@ -1122,8 +1124,7 @@ impl Workspace {
                     Some(p) => p.to_string_lossy().into_owned(),
                     None => input.read(cx).value().to_string(),
                 };
-                this.clear_suggestions();
-                this.editing_address = false;
+                this.finish_address_edit();
                 if text.trim().to_lowercase().starts_with("shell:") {
                     // resolve in the background (shell namespace), then navigate
                     let t = text.trim().to_string();
@@ -1143,8 +1144,7 @@ impl Workspace {
             }
             // (not while the box's own right-click menu has the keyboard: text_menu.rs)
             InputEvent::Blur if !crate::fluent_menu::is_open(cx) => {
-                this.editing_address = false;
-                this.clear_suggestions();
+                this.finish_address_edit();
                 cx.notify();
             }
             InputEvent::Change => {
@@ -1311,6 +1311,7 @@ impl Workspace {
             shelf_open: false,
             address,
             editing_address: false,
+            address_edit_loc: None,
             search_mode: false,
             search_everywhere: false,
             frame_dark: None,
@@ -1639,8 +1640,7 @@ impl Workspace {
             // (the dialog's name box: a click in the list and Tab there brings the keyboard to the name, as Windows' dialog does)
             Pane::Name => {
                 if self.editing_address {
-                    self.editing_address = false;
-                    self.clear_suggestions();
+                    self.finish_address_edit();
                 }
                 if let Some(s) = picker {
                     s.name.update(cx, |st, cx| st.focus(window, cx));
@@ -1649,8 +1649,7 @@ impl Workspace {
             }
             to => {
                 if self.editing_address {
-                    self.editing_address = false;
-                    self.clear_suggestions();
+                    self.finish_address_edit();
                 }
                 // (the pane the keyboard comes to shows where it is: its row in view, the first one when none was chosen; issue 38)
                 match (to, tree) {
@@ -1973,7 +1972,7 @@ impl Workspace {
         }
         let q = self.active_tab().read(cx).filter.query.clone();
         self.search.update(cx, |s, cx| s.set_value(q, window, cx));
-        self.editing_address = false;
+        self.finish_address_edit();
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -2918,6 +2917,22 @@ impl Workspace {
         self.active_tab().clone().update(cx, f);
     }
 
+    fn finish_address_edit(&mut self) {
+        self.editing_address = false;
+        self.address_edit_loc = None;
+        self.clear_suggestions();
+    }
+
+    fn nav_history(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut FolderView, &mut Context<FolderView>)) {
+        let before = self.active_tab().read(cx).location().clone();
+        self.with_tab(cx, f);
+        if self.editing_address && *self.active_tab().read(cx).location() != before {
+            self.finish_address_edit();
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
     fn clear_suggestions(&mut self) {
         self.addr_suggest.clear();
         self.addr_sel = None;
@@ -2984,7 +2999,7 @@ impl Workspace {
         if self.addr_suggest.is_empty() {
             if ev.keystroke.key == "escape" {
                 cx.stop_propagation();
-                self.editing_address = false;
+                self.finish_address_edit();
                 self.focus_active(window, cx);
                 cx.notify();
             }
@@ -3116,8 +3131,7 @@ impl Workspace {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.clear_suggestions();
-                            this.editing_address = false;
+                            this.finish_address_edit();
                             this.navigate(Location::Path(target.clone()), window, cx);
                             this.focus_active(window, cx);
                             cx.notify();
@@ -3129,12 +3143,14 @@ impl Workspace {
     }
 
     fn begin_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match self.active_tab().read(cx).location() {
+        let loc = self.active_tab().read(cx).location().clone();
+        let text = match &loc {
             Location::Path(p) => p.to_string_lossy().into_owned(),
             Location::Search { root, .. } => root.to_string_lossy().into_owned(),
             _ => String::new(),
         };
         self.editing_address = true;
+        self.address_edit_loc = Some(loc);
         self.address.update(cx, |s, cx| {
             s.set_value(text, window, cx);
             s.focus(window, cx);
@@ -4557,15 +4573,15 @@ impl Workspace {
                 div()
                     .flex_shrink_0()
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.show_history_menu(true, window, cx)))
-                    .child(self.nav_button("back", L::ArrowLeft, can_back, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.back(cx)))),
+                    .child(self.nav_button("back", L::ArrowLeft, can_back, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx)))),
             )
             .child(
                 div()
                     .flex_shrink_0()
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.show_history_menu(false, window, cx)))
-                    .child(self.nav_button("fwd", L::ArrowRight, can_fwd, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.forward(cx)))),
+                    .child(self.nav_button("fwd", L::ArrowRight, can_fwd, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx)))),
             )
-            .child(self.nav_button("up", L::ArrowUp, can_up, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.up(cx))))
+            .child(self.nav_button("up", L::ArrowUp, can_up, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.up(cx))))
             .child(self.nav_button("refresh", L::RotateCw, true, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
             .child(omnibar)
             .child(crate::status_center::render_button(&self.ops, p, cx))
@@ -4588,7 +4604,7 @@ impl Workspace {
 
     fn enter_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_mode = true;
-        self.editing_address = false;
+        self.finish_address_edit();
         // an active search keeps its scope: a search that runs everywhere searches everywhere until it says otherwise
         self.search_everywhere = matches!(self.active_tab().read(cx).location(), Location::Search { root, .. } if root.as_os_str().is_empty())
             // an Open/Save dialog remembers the globe from one dialog to the next (discussion 1231: a search there is mostly for a file
@@ -7458,7 +7474,10 @@ impl Render for Workspace {
         // Shortcuts (Ctrl+T, Ctrl+W, …) only reach elements on the focus path: with nothing
         // focused (a window opened from a desktop icon, a closed popup took focus with it) they
         // would do nothing. The current folder takes focus back.
-        if window.focused(cx).is_none() && !self.tabs.is_empty() {
+        if !self.tabs.is_empty() && address_edit_stale(self.editing_address, self.address_edit_loc.as_ref(), self.active_tab().read(cx).location()) {
+            self.finish_address_edit();
+            self.focus_active(window, cx);
+        } else if window.focused(cx).is_none() && !self.tabs.is_empty() {
             self.focus_active(window, cx);
         }
         let p = Palette::for_window(window);
@@ -8090,7 +8109,7 @@ impl Render for Workspace {
                     rf_win::glass::pointer_over(this.glass_hwnd);
                 }
             }))
-            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.with_tab(cx, |v, cx| v.back(cx))))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx))))
             // Windows' own dialogs (credentials, reconnect at sign-in); the drive list notices the new / removed drive by itself.
             // On a thread of their own, as every other Windows dialog here (`settings_view::pick_into`): run here, inside the
             // action, the dialog's modal loop handed our windows their messages while the app was borrowed, and the app closed
@@ -8105,8 +8124,8 @@ impl Render for Workspace {
                 let owner = Self::hwnd(window).unwrap_or(0);
                 std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
             }))
-            .on_action(cx.listener(|this, _: &GoForward, _, cx| this.with_tab(cx, |v, cx| v.forward(cx))))
-            .on_action(cx.listener(|this, _: &GoUp, _, cx| this.with_tab(cx, |v, cx| v.up(cx))))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx))))
+            .on_action(cx.listener(|this, _: &GoUp, window, cx| this.nav_history(window, cx, |v, cx| v.up(cx))))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.navigate(Location::Home, window, cx)))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
             .on_action(cx.listener(|this, _: &ToggleHidden, _, cx| this.with_tab(cx, |v, cx| v.toggle_hidden(cx))))
@@ -9008,6 +9027,34 @@ mod ctrl_number_tab_tests {
         assert_eq!(tab_index_for_number(1, 0, true, true), None);
         assert_eq!(tab_index_for_number(0, 5, true, true), None);
         assert_eq!(tab_index_for_number(10, 12, true, true), None);
+    }
+}
+
+fn address_edit_stale(editing_address: bool, edit_loc: Option<&Location>, current_loc: &Location) -> bool {
+    editing_address && edit_loc.is_some_and(|loc| loc != current_loc)
+}
+
+#[cfg(test)]
+mod address_edit_tests {
+    use super::address_edit_stale;
+    use rf_core::Location;
+    use std::path::PathBuf;
+
+    #[test]
+    fn address_edit_becomes_stale_after_navigation() {
+        let sub = Location::Path(PathBuf::from(r"C:\A\B"));
+        let parent = Location::Path(PathBuf::from(r"C:\A"));
+        assert!(address_edit_stale(true, Some(&sub), &parent));
+        assert!(address_edit_stale(true, Some(&parent), &Location::Home));
+    }
+
+    #[test]
+    fn address_edit_stays_active_when_location_is_unchanged_or_not_editing() {
+        let cur = Location::Path(PathBuf::from(r"C:\A\B"));
+        let next = Location::Path(PathBuf::from(r"C:\A"));
+        assert!(!address_edit_stale(true, Some(&cur), &cur));
+        assert!(!address_edit_stale(false, Some(&cur), &next));
+        assert!(!address_edit_stale(true, None, &next));
     }
 }
 
