@@ -5767,6 +5767,11 @@ impl Workspace {
                     })
                 }
             }
+        } else if themed.is_none() && theme_names == crate::icon_theme::FOLDER_NAMES {
+            let icon_px = if rail { 18 } else { 16 };
+            target.path().and_then(|path| {
+                self.images.update(cx, |images, cx| images.custom_folder_icon_ui(path, icon_px, cx))
+            })
         } else {
             None
         };
