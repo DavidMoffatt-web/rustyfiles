@@ -214,6 +214,9 @@ mod tests {
         assert_eq!((image::open(&out).unwrap().width(), image::open(&out).unwrap().height()), (1024, 768));
         let small = picture(&files[0], PictureFormat::Png, &PictureOptions { max_side: Some(200), ..Default::default() }).unwrap();
         assert_eq!(image::open(&small).unwrap().width(), 200);
+        // (and bigger than the usual 1024 when that is what was asked for)
+        let big = picture(&files[0], PictureFormat::Png, &PictureOptions { max_side: Some(2000), ..Default::default() }).unwrap();
+        assert_eq!(image::open(&big).unwrap().width(), 2000);
         let avif = picture(&files[1], PictureFormat::Avif, &PictureOptions { quality: 60, ..Default::default() }).unwrap();
         assert_eq!(&std::fs::read(&avif).unwrap()[4..8], b"ftyp");
         let lossy = picture(&files[1], PictureFormat::Webp, &PictureOptions::default()).unwrap();

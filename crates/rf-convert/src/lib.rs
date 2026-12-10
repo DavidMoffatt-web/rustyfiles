@@ -116,7 +116,7 @@ impl PictureFormat {
 }
 
 /// The extensions (lower case, no dot) of pictures the converter takes, beside the targets' own and the camera RAW files.
-const OTHER_PICTURES: &[&str] = &["heic", "heif", "tga", "dds", "exr", "hdr", "pnm", "pbm", "pgm", "ppm", "svg", "psd"];
+const OTHER_PICTURES: &[&str] = &["heic", "heif", "tga", "dds", "exr", "hdr", "pnm", "pbm", "pgm", "ppm", "svg", "svgz", "psd"];
 
 /// Camera RAW files: taken as sources, read whole by the platform's RAW codec only (on Windows its "Raw Image Extension"), never from
 /// the small preview inside them, which would make a small picture and call it a conversion. The same list as the viewer's.
