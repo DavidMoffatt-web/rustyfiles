@@ -4803,7 +4803,26 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         } else {
             t!("QuickLook kurulu değil: Microsoft Store'dan ya da GitHub'dan (QL-Win/QuickLook) kurulabilir.")
         }),
-        switch("space-ql", p, ql, move |_, cx| settings::update(cx, |s| s.space_quicklook = !ql)),
+        switch("space-ql", p, ql, move |_, cx| settings::update(cx, |s| {
+            s.space_quicklook = !ql;
+            s.space_qlite &= ql;
+        })),
+    ));
+    // qlite instead, the same way (Space can open one previewer: turning one on turns the other off)
+    let qlite = s.space_qlite;
+    v.push(card(
+        p,
+        L::ScanEye,
+        t!("Boşluk qlite'ı açsın"),
+        Some(if crate::qlite::installed() {
+            t!("qlite, az bellek kullanan küçük ve hızlı bir önizleyicidir. Bir dosyayı önizlemek için Boşluk'a, kapatmak için yeniden Boşluk'a basın.")
+        } else {
+            t!("qlite bulunamadı: GitHub'dan (davidmoffatt-web/qlite) indirip %LOCALAPPDATA%\\qlite klasörüne çıkarın.")
+        }),
+        switch("space-qlite", p, qlite, move |_, cx| settings::update(cx, |s| {
+            s.space_qlite = !qlite;
+            s.space_quicklook &= qlite;
+        })),
     ));
     if !enabled {
         return v;

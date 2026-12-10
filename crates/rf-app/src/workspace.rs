@@ -2548,6 +2548,14 @@ impl Workspace {
             }
             return;
         }
+        // Settings › DirectLook › "Space opens qlite": the same, for qlite
+        if cx.global::<crate::settings::Settings>().space_qlite {
+            match self.active_tab().read(cx).preview_target() {
+                Some((path, _)) if crate::archive_view::split_inside(&path).is_none() => crate::qlite::space(path),
+                target => log::info!("qlite: Space with nothing qlite can open ({:?})", target.map(|(p, _)| p)),
+            }
+            return;
+        }
         if !cx.global::<crate::settings::Settings>().directlook_enabled {
             return;
         }

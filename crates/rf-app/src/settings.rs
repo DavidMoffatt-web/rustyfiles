@@ -1407,6 +1407,8 @@ pub struct Settings {
     /// A double click (or Enter) on a picture shows it in DirectLook instead of handing it to the system's photo viewer, so a
     /// folder of pictures can be flipped through with the preview's arrows.
     pub look_pictures_open: bool,
+    /// Space hands the file to qlite instead of DirectLook (`qlite`). Off by default; turning it on turns `space_quicklook` off.
+    pub space_qlite: bool,
 
     // ---- Quick search (quick_search.rs)
     /// A global shortcut opens the quick search: apps, files, bookmarks, the web.
@@ -1959,6 +1961,7 @@ impl Default for Settings {
             show_flatten: false,
             space_quicklook: false,
             look_pictures_open: false,
+            space_qlite: false,
             directlook_enabled: true,
             quick_search: true,
             quick_search_keys: "alt-space".into(),
