@@ -573,6 +573,13 @@ pub fn decode_whole(path: &Path) -> anyhow::Result<Decoded> {
     decode_full_with_orientation(path, u32::MAX, None, None)
 }
 
+/// An SVG file drawn for the converter at the size asked for (its longest side, up to 4096; a small drawing is drawn at 1024 at
+/// least, as for viewing): an error for a file that is no SVG, never the shell's thumbnail in its place.
+pub fn decode_svg_whole(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+    let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
+    svg(&bytes, max_side)
+}
+
 pub fn decode_picture(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
     decode_full_with_orientation(path, max_side, None, Some(crate::thumbs::Kind::ThumbnailOnly))
 }
