@@ -961,6 +961,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu ayarlar varsayılan olsun", "Make these the defaults"),
     ("Tek tıkla dönüştürmede de", "For a plain click too"),
     ("Varsayılanı sıfırla", "Reset the defaults"),
+    ("İndirilenler ayrı pencerede açılsın", "Open Downloads in its own window"),
+    ("Kenar çubuğundaki HyperDownload satırı, sayfayı sekme yerine kendi penceresinde açar", "The sidebar's HyperDownload row opens the page in a window of its own instead of a tab"),
     ("Görev yöneticisi: çalışan işlemler, hizmetler ve işlemci, bellek, disk, ağ ve ekran kartı kullanımı", "Task manager: running processes, services, and CPU, memory, disk, network and graphics card use"),
     ("Bir dosyaya orta tıklayınca ya da dosyaları sürüklerken geldikleri klasörde bir an durunca biçimler imlecin çevresinde açılır. Bir biçimde uzun durunca dönüştürme ayarları açılır.", "Middle-click a file, or pause for a moment while dragging files over the folder they came from, and their formats open around the pointer. Stay on a format to open its conversion settings."),
     ("Yeni sekmede adres çubuğuna yaz", "Type in the address bar of a new tab"),

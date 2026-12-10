@@ -1268,6 +1268,9 @@ pub struct Settings {
     pub sidebar_user_folders: bool,
     /// HyperDownload's row stands with the pinned folders, at the top of the sidebar, instead of above the Recycle Bin.
     pub hd_pinned_top: bool,
+    /// HyperDownload's page opens in its own window, not in a tab (off; Discord, 2026-12-09: "opens hyperdownload in a separate window,
+    /// which could then be enabled or disabled as needed").
+    pub hd_own_window: bool,
     /// HyperDownload and the Recycle Bin stand in the sidebar's list, under the tags, and scroll with it: where they were before
     /// they moved to the bottom, above Settings (the user, 2026-12-08). Off: at the bottom.
     pub sidebar_bin_in_list: bool,
@@ -1835,6 +1838,7 @@ impl Default for Settings {
             show_libraries: false,
             sidebar_user_folders: false,
             hd_pinned_top: false,
+            hd_own_window: false,
             sidebar_bin_in_list: false,
             addons_auto_update: false,
             sidebar_drive_space: false,

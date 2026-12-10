@@ -548,6 +548,14 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         out.push(card(p, L::Download, &info.name, Some(&desc), control));
         if id == crate::hyperdownload::ID && have.is_some() {
             out.push(download_folder_card(p, cx));
+            let own = cx.global::<crate::settings::Settings>().hd_own_window;
+            out.push(card(
+                p,
+                L::PictureInPicture2,
+                t!("İndirilenler ayrı pencerede açılsın"),
+                Some(t!("Kenar çubuğundaki HyperDownload satırı, sayfayı sekme yerine kendi penceresinde açar")),
+                crate::settings_view::switch("hd-own-window", p, own, move |_, cx| crate::settings::update(cx, |s| s.hd_own_window = !own)),
+            ));
             out.extend(extension_card(&info, p, cx));
         }
         let source = info.source.clone();

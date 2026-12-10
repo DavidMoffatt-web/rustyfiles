@@ -2657,6 +2657,11 @@ impl Workspace {
             self.activate(ix, window, cx);
             return;
         }
+        // HyperDownload's page in its own window, when the setting says so (the page's own button does it for one time)
+        if matches!(loc, Location::Downloads) && cx.global::<crate::settings::Settings>().hd_own_window {
+            crate::downloads_view::open_window(cx);
+            return;
+        }
         // HyperDownload's page asked for in a tab while another tab shows it: that tab comes to the front (issue 1412)
         if matches!(loc, Location::Downloads)
             && let Some(ix) = self.tab_showing(&loc, cx)
@@ -3771,6 +3776,7 @@ impl Workspace {
                     let _ = me.update(cx, |ws, cx| ws.navigate(Location::Downloads, w, cx));
                 }
             }),
+            Item::action(t!("Ayrı pencerede aç"), MenuIcon::Lucide(L::PictureInPicture2), |_: &mut Window, cx: &mut App| crate::downloads_view::open_window(cx)),
             Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), {
                 let me = me.clone();
                 move |w: &mut Window, cx: &mut App| {
