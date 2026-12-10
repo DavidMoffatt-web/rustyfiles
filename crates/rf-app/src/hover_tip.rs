@@ -168,7 +168,12 @@ pub fn estimate_card_size(title: &str, rows: &[(&'static str, String)], has_git:
     let w = (chars as f32 * 7.2 + 44.0).clamp(220.0, 360.0);
     let title_lines = ((title.chars().count() as f32 * 7.8) / (w - 36.0)).ceil().clamp(1.0, 3.0);
     let row_count = rows.len() + usize::from(has_git);
-    let h = 20.0 + title_lines * 20.0 + if row_count > 0 { 17.0 + row_count as f32 * 20.0 } else { 0.0 };
+    // A long value (a folder's path) wraps in its column and the card must be as tall as that: the window was made one line a
+    // row high and the path's second line was cut off (Discord, 2026-12-09, a Russian card). The value column is the card's width
+    // less its padding, the label column (TIP_LABEL_W) and the gap; text_xs runs about 6.8 px a character, wider for Cyrillic.
+    let value_w = (w - 24.0 - 96.0 - 12.0).max(60.0);
+    let wrapped: f32 = rows.iter().map(|(_, v)| ((v.chars().count() as f32 * 6.8) / value_w).ceil().max(1.0) - 1.0).sum();
+    let h = 20.0 + title_lines * 20.0 + if row_count > 0 { 17.0 + row_count as f32 * 20.0 + wrapped * 16.0 } else { 0.0 };
     (w, h.max(44.0))
 }
 
@@ -558,7 +563,18 @@ impl Render for HoverTipView {
 
 #[cfg(test)]
 mod tests {
-    use super::{DWELL_MS as D, HoverTipMachine, Rect, TipInput, TipOutput, place_tip};
+    use super::{DWELL_MS as D, HoverTipMachine, Rect, TipInput, TipOutput, estimate_card_size, place_tip};
+
+    #[test]
+    fn a_long_path_makes_the_card_taller() {
+        let short = estimate_card_size("resources", &[("Тип", "Папка".into()), ("Расположение", r"C:\Cloud".into())], false);
+        let long = estimate_card_size(
+            "resources",
+            &[("Тип", "Папка".into()), ("Расположение", r"C:\Cloud\Yandex.Disk\Protocol2077\CFxOwl\txData\resources\more\and\more".into())],
+            false,
+        );
+        assert!(long.1 >= short.1 + 16.0, "{short:?} {long:?}");
+    }
 
     #[test]
     fn dwell_opens_after_the_dwell_and_not_before() {
