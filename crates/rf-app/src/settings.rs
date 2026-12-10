@@ -2562,6 +2562,10 @@ pub fn apply_component_theme(cx: &mut App) {
         let dark = t.mode.is_dark();
         let p = if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() };
         t.selection = p.accent.opacity(if dark { 0.45 } else { 0.32 });
+        // Match Windows 11's close button (#C42B1C hover, white X): gpui-component's dark default is pastel red-400 / red-600.
+        t.danger = gpui_kit::rgb(0xC42B1C).into();
+        t.danger_active = gpui_kit::rgb(0xB3271A).into();
+        t.danger_foreground = gpui_kit::white();
     });
     // the chosen font, else Windows 11's own typeface (optical sizes) when present
     let explorer_font = {
