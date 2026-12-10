@@ -327,6 +327,16 @@ pub(crate) fn toggle_show_desktop() {
     use rf_win::desktop::showdesktop::{Driver, SystemOps};
     static DRIVER: parking_lot::Mutex<Option<Driver<SystemOps>>> = parking_lot::Mutex::new(None);
     let spawned = std::thread::Builder::new().name("rf-show-desktop".into()).spawn(|| {
+        // Over Explorer's own desktop (no cover of ours): Explorer's Show Desktop. Ours minimizes the windows that have a minimize box
+        // and then raises OUR desktop above the rest; without our desktop there was nothing to raise, so a program with no minimize
+        // box (a game launcher drawing its own frame) stayed in front (issue 1811). Explorer's puts its desktop above those too.
+        let driver_busy = DRIVER.lock().as_ref().is_some_and(|d| d.showing());
+        if !driver_busy && !rf_win::desktop::cover::has_covers() && rf_win::desktop::showdesktop::explorer_running() {
+            match rf_win::desktop::showdesktop::explorer_toggle_desktop() {
+                Ok(()) => return,
+                Err(e) => log::info!("show desktop: Explorer's did not answer ({e}), ours instead"),
+            }
+        }
         DRIVER.lock().get_or_insert_with(|| Driver::new(SystemOps)).toggle_show_desktop();
     });
     if let Err(e) = spawned {

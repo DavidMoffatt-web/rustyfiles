@@ -80,6 +80,11 @@ fn covers() -> std::sync::MutexGuard<'static, Vec<Cover>> {
     COVERS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Whether this process has cover windows up (our desktop over Explorer's, or as the shell's own).
+pub fn has_covers() -> bool {
+    !covers().is_empty()
+}
+
 /// Whether `hwnd` is a cover window of this process (the dock's full-screen test asks: ours are never a full-screen application).
 pub fn is_cover(hwnd: isize) -> bool {
     covers().iter().any(|c| c.hwnd == hwnd)
