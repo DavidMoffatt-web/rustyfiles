@@ -4,10 +4,10 @@
 //! caller reads (`state_api::write_out`), and exits 0 when every file was converted, 1 when some were not, 2 for a command it cannot
 //! read (with the usage).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use rf_convert::{AudioFormat, AudioOptions, Metadata, PictureFormat, PictureOptions, TableFormat, TableOptions, TextFormat, VideoOptions, VideoQuality, VideoTarget};
+use rf_convert::{AudioFormat, AudioOptions, DocFormat, Metadata, PictureFormat, PictureOptions, TableFormat, TableOptions, TextFormat, VideoOptions, VideoQuality, VideoTarget};
 
 pub const ARG: &str = "convert";
 
@@ -22,6 +22,8 @@ pub enum Target {
     /// One of the video words (`mp4`, `hevc`). For a video file `m4a`, `mp3` and `wav` (the audio words) mean its sound, and `png`,
     /// `jpg` and `gif` one frame of it (the first, or `--at`) and an animation: see [`video_target`].
     Video(VideoTarget),
+    /// A document of the document family (`--to pdf` or `--to docx`).
+    Document(DocFormat),
 }
 
 /// What the command line asks for.
@@ -38,9 +40,13 @@ pub struct Job {
     pub audio: AudioOptions,
     /// The video family's options: `--res`, `--fps`, `--at`, and `--quality` and `--max` as they apply to a video.
     pub video: VideoOptions,
+    /// Pictures into a PDF: a PDF each, not one with a page a picture.
+    pub separate: bool,
+    /// The resolution PDF pages are drawn at, when a PDF turns into pictures.
+    pub dpi: u32,
 }
 
-const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|avif|jxl|bmp|tif|gif|ico|qoi|md|html|txt|csv|tsv|xlsx|ods|json|mp3|m4a|flac|wav|mp4|hevc> [--quality 1-100] [--max <pixels>] [--metadata remove|keep|nolocation] [--first-frame] [--semicolon] [--compact]
+const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|avif|jxl|bmp|tif|gif|ico|qoi|md|html|txt|csv|tsv|xlsx|ods|json|mp3|m4a|flac|wav|mp4|hevc|pdf|docx> [--quality 1-100] [--max <pixels>] [--metadata remove|keep|nolocation] [--first-frame] [--semicolon] [--compact] [--separate] [--dpi <n>]
    video: --to <mp4|hevc|m4a|mp3|wav|gif|png|jpg> [--res <1080|720|480>] [--fps <1-30>] [--at <seconds>]
    audio: --to <mp3|m4a|flac|wav> [--bitrate <kbps>] [--rate <Hz>] [--channels 1|2] [--bits 16|24] [--no-tags]";
 
@@ -52,6 +58,7 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
     let (mut metadata, mut first_frame_only) = (Metadata::Remove, false);
     let mut audio = AudioOptions::default();
     let mut video = VideoOptions::default();
+    let (mut separate, mut dpi) = (false, 150u32);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
@@ -64,7 +71,9 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
                     .or_else(|| TextFormat::of_ext(&ext).map(Target::Text))
                     .or_else(|| TableFormat::of_ext(&ext).map(Target::Table))
                     .or_else(|| AudioFormat::of_ext(&ext).map(Target::Audio))
-                    .or_else(|| VideoTarget::of_key(&ext).map(Target::Video));
+                    .or_else(|| VideoTarget::of_key(&ext).map(Target::Video))
+                    .or_else(|| (ext == "pdf").then_some(Target::Document(DocFormat::Pdf)))
+                    .or_else(|| (ext == "docx").then_some(Target::Document(DocFormat::Docx)));
                 format = Some(target.ok_or_else(|| format!("unknown format: {v}"))?);
             }
             "--quality" => {
@@ -105,6 +114,11 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
                 audio.bits = Some(v.parse::<u8>().ok().filter(|b| matches!(b, 16 | 24)).ok_or_else(|| format!("--bits takes 16 or 24, not {v}"))?);
             }
             "--no-tags" => audio.keep_tags = false,
+            "--separate" => separate = true,
+            "--dpi" => {
+                let v = value("--dpi")?;
+                dpi = v.parse::<u32>().ok().filter(|d| (36..=1200).contains(d)).ok_or_else(|| format!("--dpi takes 36 to 1200, not {v}"))?;
+            }
             "--res" => {
                 let v = value("--res")?;
                 let px = v.trim_end_matches(['p', 'P']).parse::<u32>().ok().filter(|r| *r >= 2).ok_or_else(|| format!("--res takes a size like 720, not {v}"))?;
@@ -131,7 +145,7 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
     if let Some(m) = max_side {
         video.gif_side = m.clamp(16, 4096);
     }
-    Ok(Job { files, format, quality, max_side, table, metadata, first_frame_only, audio, video })
+    Ok(Job { files, format, quality, max_side, table, metadata, first_frame_only, audio, video, separate, dpi })
 }
 
 /// Runs `rustyfiles convert …` (the words after `convert`). The exit code.
@@ -146,65 +160,147 @@ pub fn run(args: &[String]) -> i32 {
     // relative names are the terminal's folder's
     let here = std::env::current_dir().unwrap_or_default();
     let files: Vec<PathBuf> = job.files.iter().map(|f| if f.is_absolute() { f.clone() } else { here.join(f) }).collect();
-    let wanted = files.len();
-    // A video file is the video family's, whatever word asked for it: `mp3` gives its sound, `png` a frame. What is no video goes to
-    // its own family as before.
-    let (videos, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| rf_convert::is_video(&rf_convert::ext_of(f)));
-    let mut outcomes: Vec<rf_win::convert::Outcome> = match video_target(job.format) {
+    let lines = convert_all(&job, &files);
+    let failed = lines.iter().filter(|(ok, _)| !ok).count();
+    for (_, line) in &lines {
+        crate::state_api::write_out(line);
+    }
+    i32::from(failed > 0)
+}
+
+/// One line the command prints for a file: "source -> new" (with what could not be kept in brackets), or "source: why".
+fn done_line(source: &Path, new: &[PathBuf], notes: &[String]) -> (bool, String) {
+    let made = new.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+    let said = if notes.is_empty() { String::new() } else { format!(" [{}]", notes.join("; ")) };
+    (true, format!("{} -> {made}{said}", source.display()))
+}
+
+fn failed_line(source: &Path, why: &anyhow::Error) -> (bool, String) {
+    (false, format!("{}: {why:#}", source.display()))
+}
+
+/// The line of one outcome of the picture, audio, video or table work.
+fn outcome_line(o: &rf_win::convert::Outcome) -> (bool, String) {
+    match &o.result {
+        Ok(new) => done_line(&o.source, std::slice::from_ref(new), &[]),
+        Err(e) => failed_line(&o.source, e),
+    }
+}
+
+/// The lines (ok or not) of the whole job: every file is said. A video goes to the video family whatever word asked for it (`mp3`
+/// gives its sound, `png` a frame); the rest to the family the word names, with the families that share a word (`md` for text and
+/// tables, `png` for pictures and PDF pages, `txt` for text and documents) told apart by the file.
+fn convert_all(job: &Job, files: &[PathBuf]) -> Vec<(bool, String)> {
+    let never = AtomicBool::new(false);
+    let ext = |f: &PathBuf| rf_convert::ext_of(f);
+    let mut lines = Vec::new();
+    let (videos, files): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|f| rf_convert::is_video(&ext(f)));
+    match video_target(job.format) {
         Some(target) => {
-            let never = AtomicBool::new(false);
-            crate::convert_video::convert_all(&videos, target, &job.video, &never, &|_, _| {})
-                .into_iter()
-                .map(|(source, result)| rf_win::convert::Outcome { source, result })
-                .collect()
+            for (source, result) in crate::convert_video::convert_all(&videos, target, &job.video, &never, &|_, _| {}) {
+                lines.push(outcome_line(&rf_win::convert::Outcome { source, result }));
+            }
         }
-        None => videos
-            .into_iter()
-            .map(|f| rf_win::convert::Outcome { result: Err(anyhow::anyhow!("a video turns into mp4, hevc, m4a, mp3, wav, gif, png or jpg")), source: f })
-            .collect(),
-    };
-    outcomes.extend(match job.format {
-        Target::Video(_) => files.iter().map(|f| rf_win::convert::Outcome { source: f.clone(), result: Err(anyhow::anyhow!("not a video the converter takes")) }).collect(),
-        Target::Picture(format) => {
-            let options = PictureOptions { quality: job.quality, max_side: job.max_side, metadata: job.metadata, first_frame_only: job.first_frame_only, ..PictureOptions::default() };
-            let never = AtomicBool::new(false);
-            // (a file that is no picture is said as such, not as a picture that could not be read)
-            let (pictures, others): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|f| rf_convert::is_picture(&rf_convert::ext_of(f)));
-            let mut outcomes: Vec<rf_win::convert::Outcome> =
-                others.into_iter().map(|f| rf_win::convert::Outcome { result: Err(anyhow::anyhow!("not a picture the converter takes")), source: f }).collect();
-            outcomes.extend(rf_win::convert::pictures(&pictures, format, &options, &never, &|_, _, _| {}));
-            outcomes
-        }
-        // (audio: one after another, each in a helper process of its own: a file that crashes a decoder says so and the rest go on)
-        Target::Audio(format) => {
-            let never = AtomicBool::new(false);
-            let (audio, others): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|f| rf_convert::is_audio(&rf_convert::ext_of(f)));
-            let mut outcomes: Vec<rf_win::convert::Outcome> =
-                others.into_iter().map(|f| rf_win::convert::Outcome { result: Err(anyhow::anyhow!("not an audio file the converter takes")), source: f }).collect();
-            outcomes.extend(crate::convert_audio::convert_files(&audio, format, &job.audio, &never, &mut |_, _| {}));
-            outcomes
-        }
-        // (text files are quick: one after another; a table file asked for `md` or `html` is a table, not text)
-        Target::Text(format) => files
-            .iter()
-            .flat_map(|f| match TableFormat::reads(&rf_convert::ext_of(f)).then(|| TableFormat::of_target_name(format.ext())).flatten() {
-                Some(table) => table_outcomes(f, table, &job.table),
-                None => vec![rf_win::convert::Outcome { source: f.clone(), result: rf_convert::convert_text_file(f, format) }],
-            })
-            .collect(),
-        Target::Table(format) => files.iter().flat_map(|f| table_outcomes(f, format, &job.table)).collect::<Vec<_>>(),
-    });
-    let mut failed = 0;
-    for o in &outcomes {
-        match &o.result {
-            Ok(new) => crate::state_api::write_out(&format!("{} -> {}", o.source.display(), new.display())),
-            Err(e) => {
-                failed += 1;
-                crate::state_api::write_out(&format!("{}: {e:#}", o.source.display()));
+        None => {
+            for f in &videos {
+                lines.push(failed_line(f, &anyhow::anyhow!("a video turns into mp4, hevc, m4a, mp3, wav, gif, png or jpg")));
             }
         }
     }
-    i32::from(failed > 0 || outcomes.len() < wanted)
+    // a document of the family, each beside itself
+    let document = |f: &PathBuf, to: DocFormat, lines: &mut Vec<(bool, String)>| match rf_convert::convert_document_file(f, to) {
+        Ok(done) => lines.push(done_line(f, &done.files, &done.notes)),
+        Err(e) => lines.push(failed_line(f, &e)),
+    };
+    let options = PictureOptions {
+        quality: job.quality,
+        max_side: job.max_side,
+        metadata: job.metadata,
+        first_frame_only: job.first_frame_only,
+        ..PictureOptions::default()
+    };
+    match job.format {
+        Target::Video(_) => {
+            for f in &files {
+                lines.push(failed_line(f, &anyhow::anyhow!("not a video the converter takes")));
+            }
+        }
+        Target::Picture(format) => {
+            // (a PDF is drawn page by page; a file that is neither is said as such, not as a picture that could not be read)
+            let pdfs: Vec<PathBuf> = files.iter().filter(|f| ext(f) == "pdf").cloned().collect();
+            let pictures: Vec<PathBuf> = files.iter().filter(|f| rf_convert::is_picture(&ext(f))).cloned().collect();
+            for f in files.iter().filter(|f| ext(f) != "pdf" && !rf_convert::is_picture(&ext(f))) {
+                lines.push(failed_line(f, &anyhow::anyhow!("not a picture the converter takes")));
+            }
+            for o in rf_win::convert_documents::pdf_pages(&pdfs, format, &options, job.dpi, &never, &|_, _, _| {}) {
+                match &o.result {
+                    Ok(made) => lines.push(done_line(&o.source, made, &[])),
+                    Err(e) => lines.push(failed_line(&o.source, e)),
+                }
+            }
+            lines.extend(rf_win::convert::pictures(&pictures, format, &options, &never, &|_, _, _| {}).iter().map(outcome_line));
+        }
+        // (audio: one after another, each in a helper process of its own: a file that crashes a decoder says so and the rest go on)
+        Target::Audio(format) => {
+            let (audio, others): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|f| rf_convert::is_audio(&ext(f)));
+            for f in &others {
+                lines.push(failed_line(f, &anyhow::anyhow!("not an audio file the converter takes")));
+            }
+            lines.extend(crate::convert_audio::convert_files(&audio, format, &job.audio, &never, &mut |_, _| {}).iter().map(outcome_line));
+        }
+        // (text files are quick: one after another; a table file asked for `md` or `html` is a table, a DOCX, EPUB or ODT a document)
+        Target::Text(format) => {
+            for f in &files {
+                if let Some(table) = TableFormat::reads(&ext(f)).then(|| TableFormat::of_target_name(format.ext())).flatten() {
+                    lines.extend(table_outcomes(f, table, &job.table).iter().map(outcome_line));
+                } else if rf_convert::is_document_source(&ext(f)) {
+                    let to = match format {
+                        TextFormat::Txt => DocFormat::Txt,
+                        TextFormat::Md => DocFormat::Md,
+                        TextFormat::Html => DocFormat::Html,
+                    };
+                    document(f, to, &mut lines);
+                } else {
+                    lines.push(outcome_line(&rf_win::convert::Outcome { source: f.clone(), result: rf_convert::convert_text_file(f, format) }));
+                }
+            }
+        }
+        Target::Table(format) => {
+            for f in &files {
+                lines.extend(table_outcomes(f, format, &job.table).iter().map(outcome_line));
+            }
+        }
+        Target::Document(to) => {
+            let pictures: Vec<PathBuf> = if to == DocFormat::Pdf { files.iter().filter(|f| rf_convert::is_picture(&ext(f))).cloned().collect() } else { Vec::new() };
+            for f in files.iter().filter(|f| !pictures.contains(f)) {
+                document(f, to, &mut lines);
+            }
+            // pictures into a PDF: one with a page a picture, or a PDF each
+            if !pictures.is_empty() {
+                if job.separate {
+                    for o in rf_win::convert_documents::pictures_to_pdfs(&pictures, &options, &never, &|_, _, _| {}) {
+                        lines.push(outcome_line(&o));
+                    }
+                } else {
+                    match rf_win::convert_documents::pictures_to_pdf(&pictures, &options, &never, &|_, _, _| {}) {
+                        Ok(Some(made)) => {
+                            let mut sorted = pictures.clone();
+                            sorted.sort_by(|a, b| rf_convert::natural_cmp(&a.file_name().unwrap_or_default().to_string_lossy(), &b.file_name().unwrap_or_default().to_string_lossy()));
+                            for (src, why) in &made.skipped {
+                                lines.push((false, format!("{}: {why}", src.display())));
+                            }
+                            let used: Vec<String> = sorted.iter().filter(|p| !made.skipped.iter().any(|(s, _)| s == *p)).map(|p| p.display().to_string()).collect();
+                            let pages = if made.pages == 1 { "1 page".to_string() } else { format!("{} pages", made.pages) };
+                            lines.push((true, format!("{} -> {} ({pages})", used.join(", "), made.path.display())));
+                        }
+                        Ok(None) => {}
+                        Err(e) => lines.push((false, format!("{}: {e:#}", pictures[0].display()))),
+                    }
+                }
+            }
+        }
+    }
+    lines
 }
 
 /// What a word of `--to` makes of a video file: its sound for the audio words, a frame for `png`/`jpg`, an animation for `gif`.
@@ -232,7 +328,7 @@ fn table_outcomes(source: &PathBuf, format: TableFormat, options: &TableOptions)
 #[cfg(test)]
 mod tests {
     use super::{Job, Target, parse, video_target};
-    use rf_convert::{AudioFormat, AudioOptions, Metadata, PictureFormat, TableFormat, TextFormat, VideoOptions, VideoQuality, VideoTarget};
+    use rf_convert::{AudioFormat, AudioOptions, DocFormat, Metadata, PictureFormat, TableFormat, TextFormat, VideoOptions, VideoQuality, VideoTarget};
     use std::path::PathBuf;
 
     fn words(s: &str) -> Vec<String> {
@@ -243,7 +339,7 @@ mod tests {
     fn a_command_line_is_read_and_a_wrong_one_is_said() {
         assert_eq!(
             parse(&words("a.png b.heic --to JPG --quality 80 --max 1920")),
-            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920), table: Default::default(), metadata: Metadata::Remove, first_frame_only: false, audio: AudioOptions::default(), video: VideoOptions { quality: VideoQuality::Medium, gif_side: 1920, ..VideoOptions::default() } })
+            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920), table: Default::default(), metadata: Metadata::Remove, first_frame_only: false, audio: AudioOptions::default(), video: VideoOptions { quality: VideoQuality::Medium, gif_side: 1920, ..VideoOptions::default() }, separate: false, dpi: 150 })
         );
         assert_eq!(parse(&words("x.png --to .webp")).map(|j| (j.format, j.quality, j.max_side)), Ok((Target::Picture(PictureFormat::Webp), 90, None)));
         assert_eq!(parse(&words("notes.md --to HTML")).map(|j| j.format), Ok(Target::Text(TextFormat::Html)));
@@ -259,7 +355,11 @@ mod tests {
         assert!(parse(&words("a.wav --to wav --channels 6")).is_err());
         assert!(parse(&words("x.png")).is_err(), "no format");
         assert!(parse(&words("--to png")).is_err(), "no files");
-        assert!(parse(&words("x.png --to docx")).is_err());
+        assert!(parse(&words("x.png --to odt")).is_err());
+        assert_eq!(parse(&words("a.md b.html --to PDF")).map(|j| j.format), Ok(Target::Document(DocFormat::Pdf)));
+        assert_eq!(parse(&words("a.md --to docx")).map(|j| j.format), Ok(Target::Document(DocFormat::Docx)));
+        assert_eq!(parse(&words("a.png b.png --to pdf --separate --dpi 200")).map(|j| (j.separate, j.dpi)), Ok((true, 200)));
+        assert!(parse(&words("a.pdf --to png --dpi 5")).is_err());
         assert!(parse(&words("x.png --to png --quality 0")).is_err());
         assert!(parse(&words("x.png --to png --quality")).is_err(), "a value missing at the end");
         assert!(parse(&words("x.png --to png --fast")).is_err());

@@ -9,6 +9,7 @@ mod convert_cli;
 mod convert_table;
 mod convert_video;
 mod convert_video_helper;
+mod convert_documents;
 mod aliases;
 mod app_icon;
 mod background;

@@ -15,6 +15,10 @@
 //! * WebP is lossy (the `webp-lossy` crate) below quality 100 and lossless at 100; AVIF is written by rav1e (slow for a big photo).
 
 pub mod audio;
+pub mod doc;
+mod doc_read;
+mod doc_write;
+pub mod pdf;
 pub mod picture_more;
 pub mod table;
 mod table_out;
@@ -24,6 +28,8 @@ pub mod video;
 pub use picture_more::{Deep, Frame, Metadata, encode_animation, encode_deep, holds_animation, prepare_exif, read_deep, read_exif};
 pub use table::{TableFormat, TableOptions, convert_table_file, table_targets};
 pub use audio::{AudioFormat, AudioOptions, audio_targets, is_audio};
+pub use doc::{Block, Converted, DocFormat, Document, convert_document_file, document_targets, is_document_source, natural_cmp};
+pub use pdf::PicturePdf;
 pub use text::{TextFormat, convert_text_file, text_targets};
 pub use video::{Encoders, VideoJob, VideoOptions, VideoQuality, VideoTarget, is_video, video_targets};
 
