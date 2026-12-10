@@ -671,6 +671,24 @@ impl<W: Write + Seek> PcmSink for FlacSink<W> {
     }
 }
 
+/// Makes a NEW empty file in `dir` named `name`, or `name (2)`, `name (3)`... when that is taken (as `write_new` does, for a result
+/// that is written as it is made: audio can be an hour long). Never replaces a file. The caller removes it when the work fails.
+pub fn create_new_in(dir: &Path, name: &str) -> std::io::Result<(File, std::path::PathBuf)> {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    for n in 1u32.. {
+        let path = if n == 1 { dir.join(name) } else { dir.join(format!("{stem} ({n}){ext}")) };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("the loop over names only ends by returning")
+}
+
 /// Copies the tags of `source` (title, artist, album, year, track and the cover where the formats have them) into `dest`, in the
 /// kind of tag `format` has. Nothing happens for a source with no tags.
 pub fn copy_tags(source: &Path, dest: &Path, format: AudioFormat) -> anyhow::Result<()> {
