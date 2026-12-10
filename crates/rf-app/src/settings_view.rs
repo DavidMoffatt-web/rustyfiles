@@ -4794,9 +4794,9 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(
         p,
         L::Image,
-        t!("Open pictures in DirectLook"),
+        t!("Resimleri DirectLook'ta aç"),
         Some(t!(
-            "A double click or Enter on a picture shows it in the preview window instead of the system's photo viewer; its arrows then step through the folder."
+            "Bir resme çift tıklamak ya da Enter onu sistemin fotoğraf görüntüleyicisi yerine önizleme penceresinde gösterir; oklarla klasördeki resimler arasında gezilir."
         )),
         switch("dl-pictures-open", p, po, move |_, cx| settings::update(cx, |s| s.look_pictures_open = !po)),
     ));
