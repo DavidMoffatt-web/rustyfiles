@@ -3009,4 +3009,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Mono", "Mono"),
     ("Etiketler (ad, sanatçı, kapak)", "Tags (title, artist, cover)"),
     ("Koru", "Keep"),
+    ("Kısayol uzantılarını gizle", "Hide shortcut extensions"),
+    ("Dosya uzantıları açıkken bile .lnk, .url, .pif ve .appref-ms uzantılarını gizler", "Hides .lnk, .url, .pif and .appref-ms extensions even when file extensions are shown"),
 ];
