@@ -1811,7 +1811,7 @@ impl FolderView {
                     // Settings → "Alternating row colors", as in Details
                     .when(!selected && alternating && vi % 2 == 1, |d| d.bg(p.stripe()))
                     .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
-                    .child(div().flex_shrink_0().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
+                    .child(div().flex_shrink_0().relative().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
                         faded(match &shell_icon {
                             Some(im) => img(im.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
                             None => crate::settings::loading_icon(icons::icon_for(cat), px(16.), theme::kind_color(cat, p.dark), is_dir),
@@ -1819,7 +1819,7 @@ impl FolderView {
                         px(16.),
                         e.link,
                         overlay,
-                    ), self.part_frac(ei))))
+                    ), self.part_frac(ei))).when_some(self.path_of(ei).and_then(|p| crate::tags::first_color(&p, cx)), |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
                     .child(name_el)
                     .when(is_dir, |d| d.child(Icon::new(L::ChevronRight).size(px(12.)).text_color(p.text_tertiary)))
                     .on_mouse_down(
@@ -4854,6 +4854,9 @@ impl FolderView {
         if style == GridStyle::Photos && !e.is_dir() && matches!(cat, Category::Image | Category::Video) {
             return Some(self.photo_cell(vi, ei, part, thumb, is_thumb, cat, dim, g, cx));
         }
+        // a tagged item keeps the color of its first tag as a dot on its icon's corner (the sidebar tree and the Details list have
+        // it too: issue 1011)
+        let tag_dot = self.path_of(ei).and_then(|p| crate::tags::first_color(&p, cx));
         // (and the picture's own drawn size inside the square box: the corner play mark sits on the picture, not on the box)
         let (visual, drawn_px, pic): (AnyElement, Pixels, (Pixels, Pixels)) = match thumb {
             Some(im) => {
@@ -5042,7 +5045,7 @@ impl FolderView {
                 .map(|d| if style == GridStyle::Cards { d.gap_3() } else { d.gap_2() })
                 .items_center()
                 .children(list_check)
-                .child(div().size(icon_box).flex_shrink_0().flex().items_center().justify_center().child(visual))
+                .child(div().size(icon_box).flex_shrink_0().relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
                 .child(
                 // the box grows to the left (border + padding) so the text keeps its place
                 div()
@@ -5078,21 +5081,21 @@ impl FolderView {
             match style {
             // (compact: the 4 px around the picture, the gap under it and half the cell's padding go, see COMPACT_TILE_SAVE)
             GridStyle::Tiles if crate::settings::compact_items() => {
-                v_flex().px_1().py(px(2.)).items_center().child(div().size(visual_px).flex().items_center().justify_center().child(visual)).child(label).children(size_line)
+                v_flex().px_1().py(px(2.)).items_center().child(div().size(visual_px).relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg)))).child(label).children(size_line)
             }
             // (Photos has no tile of this kind: its pictures are `photo_cell`s, what is not a picture is drawn as Tiles)
             GridStyle::Tiles | GridStyle::Photos => v_flex()
                 .p_1()
                 .gap_1()
                 .items_center()
-                .child(div().size(visual_px + px(4.)).flex().items_center().justify_center().child(visual))
+                .child(div().size(visual_px + px(4.)).relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
                 .child(label)
                 .children(size_line),
             GridStyle::Cards => h_flex()
                 .px_2()
                 .gap_3()
                 .items_center()
-                .child(div().size(visual_px + px(4.)).flex_shrink_0().flex().items_center().justify_center().child(visual))
+                .child(div().size(visual_px + px(4.)).flex_shrink_0().relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
                 .child(
                     v_flex()
                         .flex_1()
@@ -5107,7 +5110,7 @@ impl FolderView {
                 .gap_2()
                 .items_center()
                 .children(list_check)
-                .child(div().size(visual_px).flex_shrink_0().flex().items_center().justify_center().child(visual))
+                .child(div().size(visual_px).flex_shrink_0().relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
                 .child({
                     // a name too long for the tile is cut before its extension, which stays in view (issue 170: "some names are cut
                     // off before I can see the .safetensors extension")
