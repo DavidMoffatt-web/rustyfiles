@@ -204,9 +204,21 @@ pub fn convert_document_file(source: &Path, to: DocFormat) -> anyhow::Result<Con
         source.display(),
         to.label()
     );
-    let mut doc = read_document(source)?;
-    let mut notes = std::mem::take(&mut doc.notes);
-    let bytes = write_document(&doc, to, &mut notes)?;
+    // (the readers and writers walk the document recursively: a file made to be deeply nested must not overflow the stack of the
+    // thread that runs the job, and a stack overflow cannot be caught, it ends the program. The walk gets a stack of its own, big
+    // enough for the depth the readers allow, and a panic in it is this file's error)
+    let from = source.to_path_buf();
+    let (bytes, notes) = std::thread::Builder::new()
+        .name("rf-convert-document".into())
+        .stack_size(128 * 1024 * 1024)
+        .spawn(move || -> anyhow::Result<(Vec<u8>, Vec<String>)> {
+            let mut doc = read_document(&from)?;
+            let mut notes = std::mem::take(&mut doc.notes);
+            let bytes = write_document(&doc, to, &mut notes)?;
+            Ok((bytes, notes))
+        })?
+        .join()
+        .map_err(|_| anyhow::anyhow!("the file could not be read"))??;
     let dir = source.parent().ok_or_else(|| anyhow::anyhow!("{} has no folder", source.display()))?;
     let path = crate::write_new(dir, &crate::target_name(source, to.ext()), &bytes)?;
     Ok(Converted { files: vec![path], notes })
@@ -305,6 +317,21 @@ text ![a picture](pic.png) and ![web](https://example.com/x.png)
             let pdf = convert_document_file(&dir.join("doc.md"), DocFormat::Pdf).unwrap();
             assert!(std::fs::read(&pdf.files[0]).unwrap().starts_with(b"%PDF-1.5"));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file of thousands of nested quotes or elements used to overflow the stack (which ends the whole program, uncatchable): it is
+    /// read to a bounded depth and says so.
+    #[test]
+    fn a_file_nested_thousands_deep_is_converted_not_a_crash() {
+        let dir = tmp("deep");
+        std::fs::write(dir.join("q.md"), format!("{}deep
+", "> ".repeat(5000))).unwrap();
+        std::fs::write(dir.join("d.html"), format!("{}deep{}", "<div>".repeat(20000), "</div>".repeat(20000))).unwrap();
+        let q = convert_document_file(&dir.join("q.md"), DocFormat::Docx).unwrap();
+        assert!(q.notes.iter().any(|n| n.contains("nesting deeper")), "{:?}", q.notes);
+        let d = convert_document_file(&dir.join("d.html"), DocFormat::Docx).unwrap();
+        assert!(d.files[0].exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

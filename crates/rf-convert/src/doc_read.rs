@@ -329,7 +329,12 @@ pub fn plain(text: &str) -> Document {
 struct MdCx<'a> {
     base: Option<&'a Path>,
     lost: Lost,
+    /// How deep `md_blocks` is inside quotes and lists (a file of thousands of nested `>` must not overflow the stack).
+    depth: usize,
 }
+
+/// The deepest nesting of quotes / lists / HTML elements that is read; what is deeper is dropped (no real document goes near it).
+const MAX_DEPTH: usize = 64;
 
 /// Markdown as GitHub writes it. `base` is the folder relative picture paths are read from.
 pub fn markdown(text: &str, base: Option<&Path>) -> Document {
@@ -338,13 +343,23 @@ pub fn markdown(text: &str, base: Option<&Path>) -> Document {
     let mut options = markdown::ParseOptions::gfm();
     options.constructs.frontmatter = true;
     let tree = markdown::to_mdast(&text, &options).unwrap_or_else(|_| Node::Root(markdown::mdast::Root { children: Vec::new(), position: None }));
-    let mut cx = MdCx { base, lost: Lost::default() };
+    let mut cx = MdCx { base, lost: Lost::default(), depth: 0 };
     let mut blocks = Vec::new();
     md_blocks(tree.children().map(|c| c.as_slice()).unwrap_or(&[]), &mut blocks, &mut cx);
     Document { blocks, notes: cx.lost.into_notes(), ..Document::default() }
 }
 
 fn md_blocks(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut MdCx) {
+    if cx.depth >= MAX_DEPTH {
+        cx.lost.other(&format!("nesting deeper than {MAX_DEPTH} levels was left out"));
+        return;
+    }
+    cx.depth += 1;
+    md_blocks_in(nodes, out, cx);
+    cx.depth -= 1;
+}
+
+fn md_blocks_in(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut MdCx) {
     use markdown::mdast::Node;
     for node in nodes {
         match node {
@@ -686,6 +701,11 @@ fn parse_html(html: &str) -> Vec<Node> {
             let end = lower.find(&format!("</{name}")).unwrap_or(rest.len());
             rest = rest[end..].find('>').map_or("", |e| &rest[end + e + 1..]);
             push(&mut stack, &mut root, Node::El(el));
+            continue;
+        }
+        // (an element nested deeper than anything real is dropped, its content read as part of its parent: the tree must stay shallow
+        // for the recursive walks after it)
+        if stack.len() >= MAX_DEPTH * 4 {
             continue;
         }
         stack.push(el);
