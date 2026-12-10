@@ -8,10 +8,14 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi"] }
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "avif"] }
 rf-jxl = { path = "../rf-jxl" }
 # (Markdown as GitHub writes it, for the text conversions; already in the tree through gpui-component)
 markdown = "1.0.0"
+# (APNG writing: the png crate is already in the tree through image and rf-win)
+png = "0.18"
+# (lossy and animated WebP: pure safe Rust, MIT/Apache, no dependencies of its own; image-webp writes lossless stills only)
+webp-lossy = { version = "0.2", features = ["vp8l"] }
 
 [dev-dependencies]
 # (the reference decoder for our own JPEG XL files, as in rf-jxl's tests)
