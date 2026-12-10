@@ -2657,8 +2657,10 @@ impl Workspace {
                 let detail = v.location().path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
                 TabEntry { label: v.title(cx), detail, closed: false, id: i }
             });
+            // a closed tab's name goes through the translation as an open tab's does (`FolderView::title`): `Location::title` is
+            // Turkish, so a closed Home tab read "Ana Sayfa" in the English interface
             let closed = self.closed.iter().enumerate().rev().take(30).map(|(i, loc)| TabEntry {
-                label: loc.title(),
+                label: crate::i18n::td(&loc.title()),
                 detail: loc.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
                 closed: true,
                 id: i,
