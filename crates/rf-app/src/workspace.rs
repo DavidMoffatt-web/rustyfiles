@@ -465,15 +465,31 @@ pub fn release_paths(paths: &[PathBuf], cx: &mut App) {
     }
 }
 
+/// Updates every open workspace's sidebar Recycle Bin icon state (`full`) when bin contents change.
+pub(crate) fn set_recycle_full(full: bool, cx: &mut App) {
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    for (_, ws) in list {
+        if let Some(ws) = ws.upgrade() {
+            let places = ws.read(cx).places.clone();
+            places.update(cx, |places, cx| places.set_recycle_full(full, cx));
+        }
+    }
+}
+
 /// Something was recycled: every pane showing the Recycle Bin (any tab, any window) reads it again (issue 609).
 pub(crate) fn reload_bins(cx: &mut App) {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (_, ws) in list {
         let Some(ws) = ws.upgrade() else { continue };
-        let views: Vec<Entity<FolderView>> = ws.read(cx).tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+        let (views, places) = {
+            let w = ws.read(cx);
+            let views: Vec<Entity<FolderView>> = w.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+            (views, w.places.clone())
+        };
         for v in views {
             v.update(cx, |v, cx| v.reload_bin(cx));
         }
+        places.update(cx, |places, cx| places.refresh_recycle_icon(cx));
     }
 }
 
@@ -5708,7 +5724,7 @@ impl Workspace {
             match &target {
                 Location::Home => None,
                 Location::RecycleBin => {
-                    let state = self.places.read(cx).recycle_full.map_or(0, |full| if full { 2 } else { 1 });
+                    let state = crate::places::recycle_icon_state(self.places.read(cx).recycle_full);
                     self.images.update(cx, |images, cx| {
                         images.shell_icon_state_ui("::{645ff040-5081-101b-9f08-00aa002f954e}", icon_px, state, cx)
                     })
