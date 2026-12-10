@@ -3018,4 +3018,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Koru", "Keep"),
     ("Kısayol uzantılarını gizle", "Hide shortcut extensions"),
     ("Dosya uzantıları açıkken bile .lnk, .url, .pif ve .appref-ms uzantılarını gizler", "Hides .lnk, .url, .pif and .appref-ms extensions even when file extensions are shown"),
+    ("Yan ada boyutu", "Side islands size"),
+    ("Sol ve sağ adaların boyutunu Dock'tan bağımsız olarak ayarlayın.", "Adjust the left and right islands' size independently from the Dock."),
+    ("Dock ile aynı", "Same as Dock"),
 ];
