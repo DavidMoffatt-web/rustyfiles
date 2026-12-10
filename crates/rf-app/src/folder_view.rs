@@ -5126,7 +5126,8 @@ impl FolderView {
         let mark = g.compare_marks.as_ref().and_then(|m| self.compare_mark_of(m, ei)).map(|m| compare::badge(m, vi));
         let beside_name = |label: AnyElement, mark: Option<Stateful<Div>>| -> AnyElement {
             match mark {
-                Some(m) => h_flex().w_full().justify_center().items_start().child(m.mt(px(1.))).child(div().flex_1().min_w_0().child(label)).into_any_element(),
+                // (the name's own width, so that the mark and the name are centred together under the picture)
+                Some(m) => h_flex().w_full().justify_center().items_start().child(m.mt(px(1.))).child(div().flex_shrink_1().min_w_0().child(label)).into_any_element(),
                 None => label,
             }
         };
