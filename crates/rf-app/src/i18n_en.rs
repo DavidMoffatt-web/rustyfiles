@@ -957,6 +957,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Menüde hangi komutların görüneceği", "Which commands appear in the menu"),
     ("Sıkıştır / Çıkar", "Compress / Extract"),
     ("Kabuk uzantılarını alt menüye taşı", "Move shell extensions to a submenu"),
+    ("Sürüklerken dönüştürme halkası", "Convert ring while dragging"),
+    ("Dosyaları sürüklerken geldikleri klasörde bir an durunca biçimler imlecin çevresinde açılır; birinin üstüne bırakınca o biçime dönüşürler.", "Pause for a moment while dragging files over the folder they came from and their formats open around the pointer; let go on one to convert them to it."),
     ("Yeni sekmede adres çubuğuna yaz", "Type in the address bar of a new tab"),
     ("Ctrl+T ve + düğmesi: bir yolu hemen yazabilir ya da yapıştırabilirsiniz", "Ctrl+T and the + button: type or paste a path at once"),
     ("Üzerine gelince ayrıntıları göster", "Show details on hover"),

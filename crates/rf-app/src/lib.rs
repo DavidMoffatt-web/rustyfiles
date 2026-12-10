@@ -6,6 +6,7 @@ mod torrent_choice;
 mod state_api;
 mod convert_audio;
 mod convert_cli;
+mod convert_ring;
 mod convert_table;
 mod convert_video;
 mod convert_video_helper;

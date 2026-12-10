@@ -652,53 +652,10 @@ impl FolderView {
                 None => Item::sub(t!("Sıkıştır"), compress_icon, sub_items),
             });
         }
-        // pictures: into another format, next to the originals (the converter; nothing for a selection that is not all pictures)
-        if mp.convert && !in_archive {
-            let targets = convert_targets(items);
-            let archive_targets = archive_convert_targets(items);
-            if !targets.is_empty() {
-                let mut rows = convert_menu(items, &targets);
-                // (pictures can also be one PDF: the rows go above the "Shift+click" hint)
-                let at = rows.len().saturating_sub(2);
-                rows.splice(at..at, picture_pdf_rows(items));
-                v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), rows));
-            } else if !archive_targets.is_empty() {
-                // archives: into another archive format, each beside itself (the converter's step 1e)
-                v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), archive_convert_menu(items, &archive_targets)));
-            } else {
-                // text files: plain text, Markdown and HTML into one another
-                let text_targets = text_convert_targets(items);
-                // documents: Markdown, HTML and text into PDF and DOCX; DOCX, EPUB and ODT into text; a PDF into its pages
-                let doc_targets = crate::convert_documents::doc_targets(items);
-                if !text_targets.is_empty() || !doc_targets.is_empty() {
-                    let mut rows = if text_targets.is_empty() { Vec::new() } else { text_convert_menu(items, &text_targets) };
-                    // (what the text rows already offer is not offered twice)
-                    let rest: Vec<rf_convert::DocFormat> =
-                        doc_targets.into_iter().filter(|f| text_targets.is_empty() || matches!(f, rf_convert::DocFormat::Pdf | rf_convert::DocFormat::Docx)).collect();
-                    rows.extend(document_menu(items, &rest));
-                    v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), rows));
-                } else if crate::convert_documents::all_pdf(items) {
-                    v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), pdf_pages_menu(items)));
-                } else {
-                    // tables and data: CSV, XLSX, ODS, JSON... into one another, or into an HTML or a Markdown table
-                    let table_targets = table_convert_targets(items);
-                    if !table_targets.is_empty() {
-                        v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), table_convert_menu(items, &table_targets)));
-                    } else {
-                        // audio files: into one another (MP3, AAC, FLAC, WAV)
-                        let audio_targets = audio_convert_targets(items);
-                        if !audio_targets.is_empty() {
-                            v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), audio_convert_menu(items, &audio_targets)));
-                        } else {
-                            // videos: into MP4, the sound alone, a GIF or a picture of one frame (Windows' Media Foundation, in a helper process)
-                            let video_targets = crate::convert_video::targets(items);
-                            if !video_targets.is_empty() {
-                                v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), crate::convert_video::menu(items, &video_targets)));
-                            }
-                        }
-                    }
-                }
-            }
+        // the converter's rows (pictures, archives, text and documents, PDF pages, tables, audio, video): the same rows the convert
+        // ring offers while dragging
+        if mp.convert && !in_archive && let Some(rows) = convert_rows(items) {
+            v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), rows));
         }
         // a .torrent file, with HyperDownload installed: downloaded next to it
         if items.len() == 1
@@ -1283,6 +1240,53 @@ fn archive_stem(items: &[PathBuf]) -> Option<(PathBuf, String)> {
         rf_core::history::display_name(&dir)
     };
     Some((dir, stem))
+}
+
+/// The "Dönüştür" submenu's rows for `items`, or None when the converter has nothing for them. One kind of file at a time, in this
+/// order: pictures (and one PDF of them), archives, text and documents, PDF pages, tables, audio, video. The right-click menu and
+/// the convert ring (`convert_ring`) both take their rows from here.
+pub(crate) fn convert_rows(items: &[PathBuf]) -> Option<Vec<Item>> {
+    let targets = convert_targets(items);
+    if !targets.is_empty() {
+        let mut rows = convert_menu(items, &targets);
+        // (pictures can also be one PDF: the rows go above the "Shift+click" hint)
+        let at = rows.len().saturating_sub(2);
+        rows.splice(at..at, picture_pdf_rows(items));
+        return Some(rows);
+    }
+    let archive_targets = archive_convert_targets(items);
+    if !archive_targets.is_empty() {
+        // archives: into another archive format, each beside itself (the converter's step 1e)
+        return Some(archive_convert_menu(items, &archive_targets));
+    }
+    // text files: plain text, Markdown and HTML into one another; documents: Markdown, HTML and text into PDF and DOCX; DOCX, EPUB
+    // and ODT into text
+    let text_targets = text_convert_targets(items);
+    let doc_targets = crate::convert_documents::doc_targets(items);
+    if !text_targets.is_empty() || !doc_targets.is_empty() {
+        let mut rows = if text_targets.is_empty() { Vec::new() } else { text_convert_menu(items, &text_targets) };
+        // (what the text rows already offer is not offered twice)
+        let rest: Vec<rf_convert::DocFormat> =
+            doc_targets.into_iter().filter(|f| text_targets.is_empty() || matches!(f, rf_convert::DocFormat::Pdf | rf_convert::DocFormat::Docx)).collect();
+        rows.extend(document_menu(items, &rest));
+        return Some(rows);
+    }
+    if crate::convert_documents::all_pdf(items) {
+        return Some(pdf_pages_menu(items));
+    }
+    // tables and data: CSV, XLSX, ODS, JSON... into one another, or into an HTML or a Markdown table
+    let table_targets = table_convert_targets(items);
+    if !table_targets.is_empty() {
+        return Some(table_convert_menu(items, &table_targets));
+    }
+    // audio files: into one another (MP3, AAC, FLAC, WAV)
+    let audio_targets = audio_convert_targets(items);
+    if !audio_targets.is_empty() {
+        return Some(audio_convert_menu(items, &audio_targets));
+    }
+    // videos: into MP4, the sound alone, a GIF or a picture of one frame (Windows' Media Foundation, in a helper process)
+    let video_targets = crate::convert_video::targets(items);
+    (!video_targets.is_empty()).then(|| crate::convert_video::menu(items, &video_targets))
 }
 
 /// The picture formats the selection `items` can be converted to; empty when one of them is no picture the converter takes.
