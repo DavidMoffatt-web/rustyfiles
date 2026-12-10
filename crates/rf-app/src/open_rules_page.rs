@@ -10,7 +10,7 @@ use gpui_kit::*;
 use rf_core::openrules::{self, OpenRule};
 
 use crate::settings::{self, Settings};
-use crate::settings_view::{button, card_body, section, shell, switch};
+use crate::settings_view::{button, card, card_body, section, shell, switch};
 use crate::t;
 use crate::theme::{self, Palette};
 
@@ -146,6 +146,7 @@ fn delete_dialog(ix: usize, window: &mut Window, cx: &mut App) {
 /// the lists from the settings file as it is now, just before a file is opened. A small file read, on the thread that opens.
 pub(crate) fn follow_file() {
     if let Some(s) = Settings::load_readonly() {
+        rf_win::openrules::set_open_alone(s.open_packaged_alone);
         rf_win::openrules::set(s.open_rules);
     }
 }
@@ -270,6 +271,15 @@ pub fn page(p: &Palette, s: &Settings) -> Vec<AnyElement> {
             ))
             .into_any_element(),
     );
+    out.push(card(
+        p,
+        L::Image,
+        t!("Windows' own apps open the one file, not its folder"),
+        Some(t!("Photos and Media Player show the folder's other pictures beside the one you opened, so Previous and Next walk the folder as they do from Explorer. That is also why Windows asks \"Is this from a trusted source?\" for a downloaded picture: the process that opened it ends before the app looks. On, the file goes to the app on its own, as \"Open with\" does: no question, and Previous and Next stay inside that picture.")),
+        switch(("or-alone", 0usize), p, s.open_packaged_alone, |_, cx| {
+            settings::update(cx, |s| s.open_packaged_alone = !s.open_packaged_alone);
+        }),
+    ));
     if s.open_rules.is_empty() {
         out.push(
             shell(p)

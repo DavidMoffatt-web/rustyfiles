@@ -929,6 +929,12 @@ pub struct Settings {
     /// The user's own programs for kinds of files (Settings > File types; `rf_core::openrules`): the first program of a list opens
     /// such a file on a double click, all of them stand first under "Open with". Only rustyfiles follows them.
     pub open_rules: Vec<rf_core::openrules::OpenRule>,
+    /// Whether a file Windows opens in one of its own packaged apps (Photos, Media Player) goes to that app on its own, without its
+    /// folder (Settings › File types; issues 936 and 1449). Off: the app is told about the folder's other pictures, so Previous and
+    /// Next walk the folder as they do from Explorer, and Windows asks "Is this from a trusted source?" for every file that carries
+    /// a download mark, because that way of opening it ends before the app looks. On: the file goes to the app through the shell,
+    /// as "Open with" does, and Windows does not ask; Previous and Next stay inside that one picture.
+    pub open_packaged_alone: bool,
     /// Closing the last window keeps rustyfiles in the notification area (Files' "leave app
     /// running in the background"): the next window opens instantly. On for a new install since 2026-12-10 (a folder opened from
     /// scratch took several times as long, and the speed tests people ran showed that start); a settings file keeps its own value.
@@ -1749,6 +1755,7 @@ impl Default for Settings {
             hidden_places: Vec::new(),
             accent_color: String::new(),
             open_rules: Vec::new(),
+            open_packaged_alone: false,
             run_in_background: true,
             show_perf_info: false,
             notify_long_ops: true,
@@ -2522,6 +2529,7 @@ impl Settings {
         crate::aliases::set(self.folder_aliases.clone());
         crate::quick_search::set_include_hidden(self.show_hidden);
         rf_win::openrules::set(self.open_rules.clone());
+        rf_win::openrules::set_open_alone(self.open_packaged_alone);
         rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile);
         rf_win::git_program::set(&self.git_path);
         rf_win::drives::set_hidden(rf_win::drives::mask_of_letters(&self.hidden_drives));

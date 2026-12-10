@@ -2062,6 +2062,14 @@ pub const EN: &[(&str, &str)] = &[
     ("Program ekle…", "Add program…"),
     ("Yol yaz…", "Type a path…"),
     ("Çift tıklamada ilk programla aç", "Open with the first program on a double click"),
+    (
+        "Windows' own apps open the one file, not its folder",
+        "Windows' own apps open the one file, not its folder",
+    ),
+    (
+        "Photos and Media Player show the folder's other pictures beside the one you opened, so Previous and Next walk the folder as they do from Explorer. That is also why Windows asks \"Is this from a trusted source?\" for a downloaded picture: the process that opened it ends before the app looks. On, the file goes to the app on its own, as \"Open with\" does: no question, and Previous and Next stay inside that picture.",
+        "Photos and Media Player show the folder's other pictures beside the one you opened, so Previous and Next walk the folder as they do from Explorer. That is also why Windows asks \"Is this from a trusted source?\" for a downloaded picture: the process that opened it ends before the app looks. On, the file goes to the app on its own, as \"Open with\" does: no question, and Previous and Next stay inside that picture.",
+    ),
     ("Program başlatılamadı", "The program could not be started"),
     ("Klasör bulunamadı ya da açılamadı; kural kendiliğinden çalışmıyor. Klasör yerine gelince kuralı kaydedin ya da rustyfiles'ı yeniden başlatın.", "The folder was not found or cannot be opened; the rule is not running by itself. Save the rule once the folder is back, or restart rustyfiles."),
     ("kural kendi sonucunu yeniden yakalıyor; çalıştırılmadı. Koşulu daraltın ya da dosyaları başka bir klasöre gönderin.", "the rule would match its own result again; not run. Narrow the condition or send the files to another folder."),
