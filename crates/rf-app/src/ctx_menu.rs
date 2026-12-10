@@ -703,9 +703,9 @@ impl FolderView {
             v.push(match quick {
                 Some(to) => {
                     let list = list.clone();
-                    Item::sub_click(t!("Atla"), icon(L::FolderOutput), sub_items, move |_, cx| crate::status_center::extract_to(cx, list.clone(), to.clone()))
+                    Item::sub_click(t!("Çıkar"), icon(L::FolderOutput), sub_items, move |_, cx| crate::status_center::extract_to(cx, list.clone(), to.clone()))
                 }
-                None => Item::sub(t!("Atla"), icon(L::FolderOutput), sub_items),
+                None => Item::sub(t!("Çıkar"), icon(L::FolderOutput), sub_items),
             });
         }
         raise(&mut v, extract_from, &mut type_at);
