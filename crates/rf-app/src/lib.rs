@@ -5,6 +5,8 @@ mod admin_helper;
 mod torrent_choice;
 mod state_api;
 mod convert_cli;
+mod convert_video;
+mod convert_video_helper;
 mod aliases;
 mod app_icon;
 mod background;
@@ -707,6 +709,12 @@ pub fn main() {
     // settings, no logging; it talks on stdin and stdout and ends with them
     if video_thumb_helper::is_arg(std::env::args().nth(1).as_deref()) {
         std::process::exit(video_thumb_helper::run());
+    }
+    // `--convert-video-helper <source> <new file> ...`: the process that converts one video with Windows' Media Foundation, nothing
+    // else (see convert_video): no window, no settings, no logging; it answers on stdout and ends with the file
+    if convert_video_helper::is_arg(std::env::args().nth(1).as_deref()) {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(convert_video_helper::run(&rest));
     }
     // `--state`: the running rustyfiles' open folders and selection as JSON, when the user has allowed it (issue 690; see state_api)
     if std::env::args().nth(1).as_deref() == Some("--state") {
