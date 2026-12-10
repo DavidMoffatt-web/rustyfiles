@@ -976,7 +976,6 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     super::corners::refresh(cx);
     super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
-    rf_win::dock::system::set_any_fullscreen(any_fullscreen(cx));
 }
 
 /// Per-monitor inputs for the maximised-dock backdrop animator (`band_backdrop.rs`).
