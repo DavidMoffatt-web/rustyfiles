@@ -2665,6 +2665,17 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 1800: an FTP folder pinned to the sidebar came back as `ftp:\...`. The settings file keeps it as it was.
+    #[test]
+    fn an_ftp_pin_survives_a_save_and_a_load() {
+        let mut s = super::Settings::default();
+        let url = std::path::PathBuf::from("ftp://user:pw@host/enpub/sub");
+        s.pinned = Some(vec![url.clone()]);
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back = super::Settings::parse_migrated(&text).unwrap();
+        assert_eq!(back.pinned, Some(vec![url]), "{text}");
+    }
+
     #[test]
     fn the_dock_stays_on_the_graphics_card_unless_the_user_chose_the_software_renderer() {
         use super::{RendererPref as P, renderer_mode};
