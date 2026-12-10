@@ -182,10 +182,10 @@ fn agent_with(body_limit: std::time::Duration) -> ureq::Agent {
     config.build().into()
 }
 
-/// The proxy the user's own traffic goes through, if there is one. ureq reads nothing on its own (issue 1477: with a global
-/// proxy on, the add-on list still ended in "timeout: connect", because the proxy lives in Windows' settings or the
-/// environment, not in this agent). The environment comes first (ALL_PROXY, HTTPS_PROXY, HTTP_PROXY; a SOCKS5 URL passes as
-/// it is), then Windows' system proxy from the registry.
+/// The proxy the user's own traffic goes through, if there is one. ureq reads only the environment on its own (issue 1477: with
+/// a global proxy on, the add-on list still ended in "timeout: connect", because that proxy lives in Windows' settings). The
+/// environment still comes first (ALL_PROXY, HTTPS_PROXY, HTTP_PROXY; a SOCKS5 URL passes as it is), as ureq would take it, so
+/// that Windows' system proxy from the registry never overrides it.
 fn proxy() -> Option<ureq::Proxy> {
     if let Some(from_env) = ureq::Proxy::try_from_env() {
         return Some(from_env);
