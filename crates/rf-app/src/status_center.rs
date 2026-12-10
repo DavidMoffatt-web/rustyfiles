@@ -1662,6 +1662,34 @@ pub fn convert_audio(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_
     }, Some(Box::new(move |_, cx: &mut App| reread(cx))));
 }
 
+/// Videos into MP4, their sound, a GIF or one picture, each beside itself (`convert_video`: one helper process a file, Windows' Media
+/// Foundation inside). One after another in one Status Center entry with the bar moving by time inside the file; a stop ends the
+/// helper and removes the half file. The files that could not be converted are said at the end, as for pictures.
+pub fn convert_videos(cx: &mut App, sources: Vec<std::path::PathBuf>, target: rf_convert::VideoTarget, options: rf_convert::VideoOptions) {
+    let title = format!("{} {} → {}", t!("Dönüştürülüyor:"), named(&sources), target.label());
+    let (reread, noted) = reread_after();
+    start_with(cx, title, move |t| {
+        noted.note_made(&sources.iter().filter_map(|p| p.parent().map(|d| d.to_path_buf())).collect::<Vec<_>>());
+        let progress = |permille: u32, name: &str| (t.on_progress)(1000, permille, Some(name.to_string()));
+        let outcomes = crate::convert_video::convert_all(&sources, target, &options, &t.cancel, &progress);
+        let failed: Vec<(String, String)> = outcomes
+            .iter()
+            .filter_map(|(source, r)| r.as_ref().err().map(|e| (rf_core::history::display_name(source), format!("{e:#}"))))
+            .collect();
+        for (name, why) in &failed {
+            log::warn!("convert to {}: {name}: {why}", target.label());
+        }
+        match failed.first() {
+            Some((name, why)) => anyhow::bail!(
+                "{}",
+                t!("{n} dosya dönüştürülemedi. İlki: {name}: {why}").replace("{n}", &failed.len().to_string()).replace("{name}", name).replace("{why}", why)
+            ),
+            // (stopped before every file was done: cancelled, not finished)
+            None => Ok(outcomes.len() == sources.len()),
+        }
+    }, Some(Box::new(move |_, cx: &mut App| reread(cx))));
+}
+
 /// Tables and data (CSV, TSV, XLSX, XLS, ODS, JSON) into another table format or an HTML or Markdown table, each beside itself
 /// (`rf_convert::convert_table_file`, run in a helper process per file: see `convert_table`). A file is its share of the bar; the
 /// ones that could not be converted are said at the end, as for pictures.

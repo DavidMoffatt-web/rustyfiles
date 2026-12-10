@@ -676,6 +676,12 @@ impl FolderView {
                         let audio_targets = audio_convert_targets(items);
                         if !audio_targets.is_empty() {
                             v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), audio_convert_menu(items, &audio_targets)));
+                        } else {
+                            // videos: into MP4, the sound alone, a GIF or a picture of one frame (Windows' Media Foundation, in a helper process)
+                            let video_targets = crate::convert_video::targets(items);
+                            if !video_targets.is_empty() {
+                                v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), crate::convert_video::menu(items, &video_targets)));
+                            }
                         }
                     }
                 }
@@ -2657,7 +2663,7 @@ fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     .detach();
 }
 
-fn shift_down() -> bool {
+pub(crate) fn shift_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
     unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
 }

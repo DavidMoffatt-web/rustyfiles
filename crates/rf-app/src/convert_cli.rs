@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use rf_convert::{AudioFormat, AudioOptions, Metadata, PictureFormat, PictureOptions, TableFormat, TableOptions, TextFormat};
+use rf_convert::{AudioFormat, AudioOptions, Metadata, PictureFormat, PictureOptions, TableFormat, TableOptions, TextFormat, VideoOptions, VideoQuality, VideoTarget};
 
 pub const ARG: &str = "convert";
 
@@ -19,6 +19,9 @@ pub enum Target {
     /// A table or data format (csv, tsv, xlsx, ods, json). `md` and `html` are text formats here; for a table file they mean a table.
     Table(TableFormat),
     Audio(AudioFormat),
+    /// One of the video words (`mp4`, `hevc`). For a video file `m4a`, `mp3` and `wav` (the audio words) mean its sound, and `png`,
+    /// `jpg` and `gif` one frame of it (the first, or `--at`) and an animation: see [`video_target`].
+    Video(VideoTarget),
 }
 
 /// What the command line asks for.
@@ -33,9 +36,12 @@ pub struct Job {
     pub first_frame_only: bool,
     /// The audio options (`--bitrate`, `--rate`, `--channels`, `--bits`, `--no-tags`); the defaults for any other target.
     pub audio: AudioOptions,
+    /// The video family's options: `--res`, `--fps`, `--at`, and `--quality` and `--max` as they apply to a video.
+    pub video: VideoOptions,
 }
 
-const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|avif|jxl|bmp|tif|gif|ico|qoi|md|html|txt|csv|tsv|xlsx|ods|json|mp3|m4a|flac|wav> [--quality 1-100] [--max <pixels>] [--metadata remove|keep|nolocation] [--first-frame] [--semicolon] [--compact]
+const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|avif|jxl|bmp|tif|gif|ico|qoi|md|html|txt|csv|tsv|xlsx|ods|json|mp3|m4a|flac|wav|mp4|hevc> [--quality 1-100] [--max <pixels>] [--metadata remove|keep|nolocation] [--first-frame] [--semicolon] [--compact]
+   video: --to <mp4|hevc|m4a|mp3|wav|gif|png|jpg> [--res <1080|720|480>] [--fps <1-30>] [--at <seconds>]
    audio: --to <mp3|m4a|flac|wav> [--bitrate <kbps>] [--rate <Hz>] [--channels 1|2] [--bits 16|24] [--no-tags]";
 
 /// Reads the words after `convert`. A format is named by its extension (`png`, `jpg`, `jpeg`, `tiff`, `jxl`…), in any case.
@@ -45,6 +51,7 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
     let mut table = TableOptions::default();
     let (mut metadata, mut first_frame_only) = (Metadata::Remove, false);
     let mut audio = AudioOptions::default();
+    let mut video = VideoOptions::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
@@ -56,7 +63,8 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
                     .map(Target::Picture)
                     .or_else(|| TextFormat::of_ext(&ext).map(Target::Text))
                     .or_else(|| TableFormat::of_ext(&ext).map(Target::Table))
-                    .or_else(|| AudioFormat::of_ext(&ext).map(Target::Audio));
+                    .or_else(|| AudioFormat::of_ext(&ext).map(Target::Audio))
+                    .or_else(|| VideoTarget::of_key(&ext).map(Target::Video));
                 format = Some(target.ok_or_else(|| format!("unknown format: {v}"))?);
             }
             "--quality" => {
@@ -97,6 +105,19 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
                 audio.bits = Some(v.parse::<u8>().ok().filter(|b| matches!(b, 16 | 24)).ok_or_else(|| format!("--bits takes 16 or 24, not {v}"))?);
             }
             "--no-tags" => audio.keep_tags = false,
+            "--res" => {
+                let v = value("--res")?;
+                let px = v.trim_end_matches(['p', 'P']).parse::<u32>().ok().filter(|r| *r >= 2).ok_or_else(|| format!("--res takes a size like 720, not {v}"))?;
+                video.short_side = Some(px);
+            }
+            "--fps" => {
+                let v = value("--fps")?;
+                video.fps = v.parse::<u32>().ok().filter(|f| (1..=30).contains(f)).ok_or_else(|| format!("--fps takes 1 to 30, not {v}"))?;
+            }
+            "--at" => {
+                let v = value("--at")?;
+                video.at_secs = v.parse::<f64>().ok().filter(|t| *t >= 0.0 && t.is_finite()).ok_or_else(|| format!("--at takes a time in seconds, not {v}"))?;
+            }
             s if s.starts_with("--") => return Err(format!("unknown option: {s}")),
             s => files.push(PathBuf::from(s)),
         }
@@ -105,7 +126,12 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
     if files.is_empty() {
         return Err("no files given".into());
     }
-    Ok(Job { files, format, quality, max_side, table, metadata, first_frame_only, audio })
+    // (`--quality` and `--max` mean the same kind of thing for a video: how good, and how big a GIF may be)
+    video.quality = VideoQuality::from_percent(quality);
+    if let Some(m) = max_side {
+        video.gif_side = m.clamp(16, 4096);
+    }
+    Ok(Job { files, format, quality, max_side, table, metadata, first_frame_only, audio, video })
 }
 
 /// Runs `rustyfiles convert …` (the words after `convert`). The exit code.
@@ -120,7 +146,25 @@ pub fn run(args: &[String]) -> i32 {
     // relative names are the terminal's folder's
     let here = std::env::current_dir().unwrap_or_default();
     let files: Vec<PathBuf> = job.files.iter().map(|f| if f.is_absolute() { f.clone() } else { here.join(f) }).collect();
-    let outcomes = match job.format {
+    let wanted = files.len();
+    // A video file is the video family's, whatever word asked for it: `mp3` gives its sound, `png` a frame. What is no video goes to
+    // its own family as before.
+    let (videos, files): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| rf_convert::is_video(&rf_convert::ext_of(f)));
+    let mut outcomes: Vec<rf_win::convert::Outcome> = match video_target(job.format) {
+        Some(target) => {
+            let never = AtomicBool::new(false);
+            crate::convert_video::convert_all(&videos, target, &job.video, &never, &|_, _| {})
+                .into_iter()
+                .map(|(source, result)| rf_win::convert::Outcome { source, result })
+                .collect()
+        }
+        None => videos
+            .into_iter()
+            .map(|f| rf_win::convert::Outcome { result: Err(anyhow::anyhow!("a video turns into mp4, hevc, m4a, mp3, wav, gif, png or jpg")), source: f })
+            .collect(),
+    };
+    outcomes.extend(match job.format {
+        Target::Video(_) => files.iter().map(|f| rf_win::convert::Outcome { source: f.clone(), result: Err(anyhow::anyhow!("not a video the converter takes")) }).collect(),
         Target::Picture(format) => {
             let options = PictureOptions { quality: job.quality, max_side: job.max_side, metadata: job.metadata, first_frame_only: job.first_frame_only, ..PictureOptions::default() };
             let never = AtomicBool::new(false);
@@ -148,8 +192,8 @@ pub fn run(args: &[String]) -> i32 {
                 None => vec![rf_win::convert::Outcome { source: f.clone(), result: rf_convert::convert_text_file(f, format) }],
             })
             .collect(),
-        Target::Table(format) => files.iter().flat_map(|f| table_outcomes(f, format, &job.table)).collect(),
-    };
+        Target::Table(format) => files.iter().flat_map(|f| table_outcomes(f, format, &job.table)).collect::<Vec<_>>(),
+    });
     let mut failed = 0;
     for o in &outcomes {
         match &o.result {
@@ -160,7 +204,21 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
-    i32::from(failed > 0 || outcomes.len() < files.len())
+    i32::from(failed > 0 || outcomes.len() < wanted)
+}
+
+/// What a word of `--to` makes of a video file: its sound for the audio words, a frame for `png`/`jpg`, an animation for `gif`.
+fn video_target(target: Target) -> Option<VideoTarget> {
+    Some(match target {
+        Target::Video(t) => t,
+        Target::Audio(AudioFormat::Mp3) => VideoTarget::Mp3,
+        Target::Audio(AudioFormat::M4a) => VideoTarget::M4a,
+        Target::Audio(AudioFormat::Wav) => VideoTarget::Wav,
+        Target::Picture(PictureFormat::Png) => VideoTarget::FramePng,
+        Target::Picture(PictureFormat::Jpeg) => VideoTarget::FrameJpeg,
+        Target::Picture(PictureFormat::Gif) => VideoTarget::Gif,
+        _ => return None,
+    })
 }
 
 /// One table file converted: a line for each new file (a workbook of sheets can make several), or one line with the reason.
@@ -173,8 +231,8 @@ fn table_outcomes(source: &PathBuf, format: TableFormat, options: &TableOptions)
 
 #[cfg(test)]
 mod tests {
-    use super::{Job, Target, parse};
-    use rf_convert::{AudioFormat, AudioOptions, Metadata, PictureFormat, TableFormat, TextFormat};
+    use super::{Job, Target, parse, video_target};
+    use rf_convert::{AudioFormat, AudioOptions, Metadata, PictureFormat, TableFormat, TextFormat, VideoOptions, VideoQuality, VideoTarget};
     use std::path::PathBuf;
 
     fn words(s: &str) -> Vec<String> {
@@ -185,7 +243,7 @@ mod tests {
     fn a_command_line_is_read_and_a_wrong_one_is_said() {
         assert_eq!(
             parse(&words("a.png b.heic --to JPG --quality 80 --max 1920")),
-            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920), table: Default::default(), metadata: Metadata::Remove, first_frame_only: false, audio: AudioOptions::default() })
+            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920), table: Default::default(), metadata: Metadata::Remove, first_frame_only: false, audio: AudioOptions::default(), video: VideoOptions { quality: VideoQuality::Medium, gif_side: 1920, ..VideoOptions::default() } })
         );
         assert_eq!(parse(&words("x.png --to .webp")).map(|j| (j.format, j.quality, j.max_side)), Ok((Target::Picture(PictureFormat::Webp), 90, None)));
         assert_eq!(parse(&words("notes.md --to HTML")).map(|j| j.format), Ok(Target::Text(TextFormat::Html)));
@@ -208,5 +266,21 @@ mod tests {
         let more = parse(&words("a.gif --to avif --metadata nolocation --first-frame")).unwrap();
         assert_eq!((more.format, more.metadata, more.first_frame_only), (Target::Picture(PictureFormat::Avif), Metadata::KeepWithoutLocation, true));
         assert!(parse(&words("a.jpg --to png --metadata maybe")).is_err());
+        let v = parse(&words("clip.mkv --to hevc --res 720p --fps 15 --at 2.5 --quality 30")).unwrap();
+        assert_eq!(v.format, Target::Video(VideoTarget::Mp4Hevc));
+        assert_eq!((v.video.short_side, v.video.fps, v.video.at_secs, v.video.quality), (Some(720), 15, 2.5, VideoQuality::Low));
+        assert!(parse(&words("a.mp4 --to mp4 --fps 99")).is_err());
+        assert!(parse(&words("a.mp4 --to mp4 --at -1")).is_err());
+    }
+
+    #[test]
+    fn an_audio_or_picture_word_means_the_sound_or_a_frame_for_a_video() {
+        let mp3 = parse(&words("clip.mp4 --to MP3")).unwrap().format;
+        assert_eq!(mp3, Target::Audio(AudioFormat::Mp3), "the audio family reads the word");
+        assert_eq!(video_target(mp3), Some(VideoTarget::Mp3), "and a video file gets its sound");
+        assert_eq!(video_target(Target::Picture(PictureFormat::Png)), Some(VideoTarget::FramePng));
+        assert_eq!(video_target(Target::Picture(PictureFormat::Gif)), Some(VideoTarget::Gif));
+        assert_eq!(video_target(Target::Audio(AudioFormat::Flac)), None, "no FLAC from a video");
+        assert_eq!(video_target(Target::Table(TableFormat::Csv)), None);
     }
 }

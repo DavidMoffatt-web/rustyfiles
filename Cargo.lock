@@ -6870,6 +6870,7 @@ dependencies = [
  "calamine",
  "filmcraft-opus",
  "flacenc",
+ "gif 0.14.2",
  "image",
  "jxl-oxide",
  "lofty",

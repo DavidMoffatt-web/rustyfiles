@@ -19,11 +19,13 @@ pub mod picture_more;
 pub mod table;
 mod table_out;
 pub mod text;
+pub mod video;
 
 pub use picture_more::{Deep, Frame, Metadata, encode_animation, encode_deep, holds_animation, prepare_exif, read_deep, read_exif};
 pub use table::{TableFormat, TableOptions, convert_table_file, table_targets};
 pub use audio::{AudioFormat, AudioOptions, audio_targets, is_audio};
 pub use text::{TextFormat, convert_text_file, text_targets};
+pub use video::{Encoders, VideoJob, VideoOptions, VideoQuality, VideoTarget, is_video, video_targets};
 
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};

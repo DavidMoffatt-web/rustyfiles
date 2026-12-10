@@ -28,6 +28,8 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac
 filmcraft-opus.workspace = true
 flacenc = { version = "0.5", default-features = false }
 lofty = "0.26"
+# (the animated GIF of a video is written frame by frame, not held whole; the same crate the image crate writes GIFs with, already in the tree)
+gif = "0.14"
 
 [dev-dependencies]
 # (the reference decoder for our own JPEG XL files, as in rf-jxl's tests)
