@@ -2851,7 +2851,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 "sidebar-compact",
                 p,
                 if s.sidebar_extra_compact { 3u8 } else if s.sidebar_compact { 2 } else if s.sidebar_medium { 1 } else { 0 },
-                vec![(0u8, t!("Normal").to_string()), (1, t!("Orta yoğunlukta").to_string()), (2, t!("Sıkışık").to_string()), (3, t!("Extra compact").to_string())],
+                vec![(0u8, t!("Normal").to_string()), (1, t!("Orta yoğunlukta").to_string()), (2, t!("Sıkışık").to_string()), (3, t!("Çok sıkışık").to_string())],
                 |s, v| {
                     s.sidebar_extra_compact = v == 3;
                     s.sidebar_compact = v == 2;
@@ -2872,6 +2872,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Dönüşümlü satır renkleri"),
             Some(t!("Ayrıntılar, Liste ve Sütunlar görünümlerinde satırların biri açık biri koyu olur, yan yana satırlar daha kolay ayırt edilir.")),
             sw("alternating-rows", p, s.alternating_rows, |s, v| s.alternating_rows = v),
+        )),
+        (ag(AppearanceGroup::Files), card(
+            p,
+            L::CalendarClock,
+            t!("Son değişiklikler ısı haritası"),
+            Some(t!("Her öğenin kutusu ne kadar yakın zamanda değiştirildiğine göre hafifçe renklenir: en yeniler kırmızı, sonra turuncu, sarı, yeşil ve mavi; beş yıl ve daha eski olanlar mor. Sırala ve gruplandır menüsünden de açılıp kapatılır.")),
+            sw("heatmap", p, s.heatmap, |s, v| s.heatmap = v),
         )),
         (ag(AppearanceGroup::Files), card(
             p,
@@ -3146,7 +3153,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let bars = s.sidebar_drive_bars;
     let free = s.sidebar_drive_free;
     let net_apart = s.sidebar_network_drives_apart;
-    let bin_in_list = s.sidebar_bin_in_list;
+    let recycle_place = s.sidebar_recycle_place;
     let (tree_on, tree_follow) = (s.sidebar_tree, s.sidebar_tree_follow);
     let pp = *p;
     v.push((ag(AppearanceGroup::Sidebar), expander(
@@ -3198,9 +3205,22 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let on = shown("recycle");
                     move |_, cx| settings::update(cx, |s| show_section(s, "recycle", !on))
                 })),
-                sub(&pp, t!("Geri Dönüşüm Kutusu ve HyperDownload listede"), Some(t!("En altta, Ayarlar'ın üstünde durmak yerine Etiketler'in altında, listeyle birlikte kayar")), switch("sb-bin-in-list", &pp, bin_in_list, move |_, cx| {
-                    settings::update(cx, |s| s.sidebar_bin_in_list = !bin_in_list)
-                })),
+                sub(
+                    &pp,
+                    t!("Geri Dönüşüm Kutusu'nun yeri"),
+                    Some(t!("En altta Ayarlar'ın üstünde, listede Etiketler'in altında (HyperDownload ile birlikte) ya da sabitlenmiş klasörlerin arasında")),
+                    dropdown(
+                        "sb-recycle-place",
+                        &pp,
+                        recycle_place,
+                        vec![
+                            (settings::SidebarRecyclePlace::Bottom, t!("En altta").to_string()),
+                            (settings::SidebarRecyclePlace::List, t!("Listede").to_string()),
+                            (settings::SidebarRecyclePlace::Pinned, t!("Sabitlenenlerde").to_string()),
+                        ],
+                        |s, v| s.sidebar_recycle_place = v,
+                    ),
+                ),
                 // the folder tree (crate::sidebar_tree)
                 sub(&pp, t!("Klasör ağacı"), Some(t!("Kenar çubuğunun altına, sürücüleri ve kullanıcı klasörünü açılıp kapanan bir ağaç olarak gösteren Klasörler bölümü ekler")), switch("sb-tree", &pp, tree_on, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_tree = !tree_on)
@@ -4133,13 +4153,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(
         p,
         L::Copy,
-        t!("Smallest duplicate file"),
-        Some(t!("Disk usage's Duplicates tab does not compare files smaller than this")),
+        t!("En küçük kopya dosya"),
+        Some(t!("Disk kullanımının Kopyalar sekmesi bundan küçük dosyaları karşılaştırmaz")),
         dropdown(
             "dupes-min",
             p,
             s.duplicates_min_mb,
-            std::iter::once((0, t!("Any size").to_string())).chain([1u32, 10, 100, 1024].into_iter().map(|m| (m, rf_core::format::size(m as u64 * 1024 * 1024)))).collect(),
+            std::iter::once((0, t!("Her boyut").to_string())).chain([1u32, 10, 100, 1024].into_iter().map(|m| (m, rf_core::format::size(m as u64 * 1024 * 1024)))).collect(),
             |s, v| s.duplicates_min_mb = v,
         ),
     ));

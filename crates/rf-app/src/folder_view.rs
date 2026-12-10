@@ -269,6 +269,8 @@ struct GridCellCtx {
     hover: Hsla,
     /// The marks of a compared split tab (Shift+F2).
     compare_marks: Option<std::rc::Rc<rf_core::panecompare::Marks>>,
+    /// The time of the frame with the "Recent changes heatmap" on (see `heat_fill`), None with it off.
+    heat_now: Option<i64>,
 }
 
 /// The shaded box behind every other line of the List with Settings → "Alternating row colors", as high as the tiles of the line.
@@ -286,6 +288,55 @@ fn list_line(p: &Palette, alternating: bool, striped: bool) -> (bool, Hsla) {
         (true, true) => (true, p.hover),
         (true, false) => (false, p.stripe_hover()),
     }
+}
+
+/// The "Recent changes heatmap" scale, One Commander's "Color File Age" legend read off its settings (1h 10', 2d, 20d, 6m, 1y, 5y):
+/// an item's age in minutes and the hue it gets there, in degrees. Between two marks the hue moves evenly on a logarithmic scale of
+/// the age; past the last one it stays violet.
+const HEAT_SCALE: [(f32, f32); 8] = [
+    (0., 0.),
+    (70., 21.),
+    (2. * 1440., 74.),
+    (20. * 1440., 92.),
+    (182. * 1440., 165.),
+    (365. * 1440., 200.),
+    (5. * 365. * 1440., 243.),
+    (10. * 365. * 1440., 268.),
+];
+
+/// The tint of an item's box with the "Recent changes heatmap" on, for an item last modified or created at `changed_ms` (`now_ms`
+/// is the time of the frame): One Commander's rainbow, red for what changed just now, through orange, yellow and green (days and
+/// weeks), turquoise and blue (months, a year), to violet for five years and more ([`HEAT_SCALE`]). Every age gets the same light
+/// strength, so the hue alone tells the age and the names and the selection read as before.
+pub(crate) fn heat_fill(changed_ms: i64, now_ms: i64, dark: bool) -> Option<Hsla> {
+    if changed_ms <= 0 {
+        return None;
+    }
+    let hue = heat_hue((now_ms - changed_ms).max(0) as f32 / 60_000.);
+    Some(hsla(hue / 360., 0.8, if dark { 0.6 } else { 0.55 }, if dark { 0.22 } else { 0.2 }))
+}
+
+/// The hue in degrees for an age in minutes (see [`HEAT_SCALE`]).
+fn heat_hue(minutes: f32) -> f32 {
+    let at = |m: f32| (1. + m).ln();
+    let x = at(minutes);
+    for w in HEAT_SCALE.windows(2) {
+        let ((m0, h0), (m1, h1)) = (w[0], w[1]);
+        if minutes <= m1 {
+            return h0 + (h1 - h0) * ((x - at(m0)) / (at(m1) - at(m0))).clamp(0., 1.);
+        }
+    }
+    HEAT_SCALE[HEAT_SCALE.len() - 1].1
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// An entry's heatmap tint (see [`heat_fill`]): by the later of its modified and created times, as a downloaded or copied file
+/// keeps the date it was modified at its source and only its creation tells when it arrived here.
+fn entry_heat(e: &Entry, now: i64, dark: bool) -> Option<Hsla> {
+    heat_fill(e.modified_ms.max(e.created_ms), now, dark)
 }
 
 /// One line of the GROUPED Grid (issue 130: "grouping is only drawn in the Details view"). The list draws lines of one height,
@@ -1040,6 +1091,8 @@ pub struct FolderView {
     pub focus: FocusHandle,
     /// Re-select this name after the next load (e.g. after going up a level).
     reselect: Option<String>,
+    /// `reselect` names an item just renamed: it is given up if the user has gone on to another item meanwhile (`apply_reselect`).
+    reselect_renamed: bool,
     /// The List filled column by column scrolls sideways to this item once its columns are laid out for the folder now shown: a
     /// Back put back only the up-and-down place, and in a folder wider than the window it landed at the first column (issue 1276).
     list_reveal: Option<String>,
@@ -1381,6 +1434,7 @@ impl FolderView {
             own_cols: None,
             focus: cx.focus_handle(),
             reselect: None,
+            reselect_renamed: false,
             list_reveal: None,
             menu_after_load: None,
             bg_menu_after_load: None,
@@ -1736,6 +1790,7 @@ impl FolderView {
         let hover_select = cx.global::<crate::settings::Settings>().select_on_hover;
         let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
         let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
+        let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
         let p = Palette::for_window(window);
         let compare_marks = self.compare_marks(cx);
         let mut out = Vec::with_capacity(range.len());
@@ -1743,6 +1798,7 @@ impl FolderView {
             let Some(&ei) = self.visible.get(vi) else { break };
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
+            let heat = heat_now.and_then(|now| entry_heat(e, now, p.dark));
             let cat = icons::category(e);
             let shell_icon = self.parent_of(ei).map(|d| d.to_path_buf()).and_then(|d| self.images.update(cx, |c, cx| c.icon(&d, e, cx)));
             let overlay = self.overlay_of(ei, px(16.), cx);
@@ -1818,6 +1874,8 @@ impl FolderView {
                     .when(selected, |d| d.bg(p.selection).child(theme::selection_pill(&p)))
                     // Settings → "Alternating row colors", as in Details
                     .when(!selected && alternating && vi % 2 == 1, |d| d.bg(p.stripe()))
+                    // the "Recent changes heatmap" (Sort and group menu), as in Details
+                    .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                     .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
                     .child(div().flex_shrink_0().relative().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
                         faded(match &shell_icon {
@@ -3070,6 +3128,15 @@ impl FolderView {
             && !self.entries.iter().any(|e| *e.name == **old)
         {
             self.renamed = None;
+        }
+        // An item just renamed is selected again once it is listed under its new name, but not when the user has gone on: Tab opened
+        // the next item's rename box, or a click selected another item (issue 1123: the listing of the rename came a moment later and
+        // took the selection back, which closed the next box and moved the cursor back to the renamed item).
+        if std::mem::take(&mut self.reselect_renamed)
+            && let Some(name) = self.reselect.as_deref()
+            && (self.renaming.is_some() || (!self.selected.is_empty() && !self.selected.iter().any(|&i| self.entries.get(i as usize).is_some_and(|e| &*e.name == name))))
+        {
+            self.reselect = None;
         }
         if let Some(name) = self.reselect.take() {
             if let Some(vi) = self.visible.iter().position(|&i| &*self.entries[i as usize].name == name) {
@@ -4450,6 +4517,7 @@ impl FolderView {
             renamed: self.renamed.clone(),
             hover: Palette::for_window(window).hover,
             compare_marks: self.compare_marks(cx),
+            heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
         };
         // Settings → "Alternating row colors": every other line across all the columns, under them, from the left padding to the
         // last column's end or the view's right edge
@@ -4695,6 +4763,7 @@ impl FolderView {
             renamed: self.renamed.clone(),
             hover: p.hover,
             compare_marks: self.compare_marks(cx),
+            heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
         };
         for u in range {
             if u >= layout.total {
@@ -4762,7 +4831,7 @@ impl FolderView {
         let units = self.grid_grouped().then(|| self.grid_units_now());
         let (_, slice_h) = self.grid_slices();
         let compare_marks = self.compare_marks(cx);
-        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks };
+        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms) };
         // the row of tiles (by its first tile) that the lines above have drawn already
         let mut drawn = None;
         for row in range {
@@ -5259,6 +5328,8 @@ impl FolderView {
             .when(!selected, |d| d.border_1().border_color(transparent_black()))
             // the keyboard focus walked off the selection (Ctrl+arrows): the outline alone
             .when(is_cursor && !selected && self.focus_walk, |d| d.border_1().border_color(p.selection_border))
+            // the "Recent changes heatmap" (Sort and group menu): the tile's whole box, under the hover
+            .when_some(g.heat_now.filter(|_| !selected).and_then(|now| entry_heat(e, now, p.dark)), |d, h| d.bg(h))
             .when(!selected && part.is_none(), |d| d.hover(|s| s.bg(hover)))
             .when(!selected && part.is_some() && self.grid_hover.is_some_and(|(h, _)| h == vi), |d| d.bg(hover))
             .on_mouse_down(
@@ -6572,6 +6643,14 @@ impl FolderView {
 
     pub(crate) fn set_reselect(&mut self, name: String) {
         self.reselect = Some(name);
+        self.reselect_renamed = false;
+    }
+
+    /// [`set_reselect`] for an item just renamed: the listing that shows the new name selects it, unless the user has gone on to
+    /// another item by then.
+    pub(crate) fn set_reselect_renamed(&mut self, name: String) {
+        self.reselect = Some(name);
+        self.reselect_renamed = true;
     }
 
     /// Selects `name` and scrolls to it: now when the folder is listed, or once it is.
@@ -7125,8 +7204,12 @@ impl FolderView {
             // plain files go to their programs together, as File Explorer hands a selection over (issue 1363: of several songs a
             // player that keeps one copy running took one or two, each having been started on its own)
             let mut plain = Vec::new();
+            // several folders open in tabs of their own, behind this one (discussion 1869: Enter on them did nothing)
+            let mut folders = Vec::new();
             for i in sel {
-                if !self.entries[i as usize].is_dir() {
+                if self.entries[i as usize].is_dir() {
+                    folders.extend(self.path_of(i));
+                } else {
                     if let Some(p) = self.path_of(i) {
                         if crate::nav_touch::may_hold_archive(&p) && !p.exists() && crate::archive_view::split(&p).is_some() {
                             // extracted together, one Status Center entry
@@ -7143,6 +7226,9 @@ impl FolderView {
                 std::thread::spawn(move || rf_win::openrules::open_many(plain));
             }
             crate::archive_view::open_items(cx, in_archive);
+            for dir in folders {
+                cx.emit(FolderEvent::OpenInBackgroundTab(Location::Path(dir)));
+            }
         }
     }
 
@@ -7671,6 +7757,7 @@ impl FolderView {
         let checkboxes = prefs.show_checkboxes;
         let hover_select = prefs.select_on_hover;
         let alternating = prefs.alternating_rows;
+        let heat_now = prefs.heatmap.then(now_ms);
         // folders inside an archive have no size of their own to measure
         let measurable = !self.location().path().is_some_and(crate::archive_view::is_browsable_path);
         let folder_sizes = self.folder_sizes_here(cx) || prefs.folder_sizes_everything;
@@ -7750,6 +7837,7 @@ impl FolderView {
             let calc_link = dir_path.filter(|_| dir_size.is_none());
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
+            let heat = heat_now.and_then(|now| entry_heat(e, now, p.dark));
             // (the rows next to it that are selected too: the pill joins them)
             let sel_above = selected && vi > 0 && self.visible.get(vi - 1).is_some_and(|e| self.selected.contains(e));
             let sel_below = selected && self.visible.get(vi + 1).is_some_and(|e| self.selected.contains(e));
@@ -7984,6 +8072,8 @@ impl FolderView {
                 // (any hovered row takes the stripe's hover: the plain hover was the stripe's own shade, a hovered plain row looked
                 // like a striped one)
                 .when(!selected && alternating && vi % 2 == 1, |d| d.bg(p.stripe()))
+                // the "Recent changes heatmap" (Sort and group menu): over the stripe, under the hover
+                .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                 .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
                 // the focused one of several: an outline laid over the row, not a border of it, which moved the row's content and its
                 // pill a pixel (issue 276)
@@ -8682,7 +8772,9 @@ impl FolderView {
                     images.shell_icon_ui(&path.to_string_lossy(), 28, cx)
                 })
             } else {
-                None
+                self.images.update(cx, |images, cx| {
+                    images.custom_folder_icon_ui(&path, 28, cx)
+                })
             };
             let mut names = crate::icon_theme::special_folder_names(&f.path).to_vec();
             names.extend_from_slice(crate::icon_theme::FOLDER_NAMES);
@@ -11400,5 +11492,35 @@ mod a11y_description_tests {
         let d = join_description(&[Some("File folder".into()), None, Some("1/2/2026".into())]);
         assert_eq!(d, "File folder, 1/2/2026");
         assert_eq!(join_description(&[None, Some(String::new())]), "");
+    }
+}
+
+#[cfg(test)]
+mod heatmap_tests {
+    use super::{heat_fill, heat_hue};
+
+    /// The heatmap follows One Commander's legend: red now, yellow-green at two days, green at twenty, turquoise at six months,
+    /// blue at a year, violet from five years; the same strength for every age, none for an unknown date.
+    #[test]
+    fn the_hue_follows_one_commanders_legend() {
+        let day = 1440.;
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        assert!(near(heat_hue(0.), 0.));
+        assert!(near(heat_hue(70.), 21.));
+        assert!(near(heat_hue(2. * day), 74.));
+        assert!(near(heat_hue(20. * day), 92.));
+        assert!(near(heat_hue(182. * day), 165.));
+        assert!(near(heat_hue(365. * day), 200.));
+        assert!(near(heat_hue(5. * 365. * day), 243.));
+        assert!(near(heat_hue(50. * 365. * day), 268.));
+        // older is always further along
+        let ages = [1., 30., 300., day, 5. * day, 60. * day, 300. * day, 3. * 365. * day, 8. * 365. * day];
+        assert!(ages.windows(2).all(|w| heat_hue(w[0]) < heat_hue(w[1])));
+        let now = 1_800_000_000_000;
+        let (fresh, old) = (heat_fill(now - 60_000, now, false).unwrap(), heat_fill(now - 400 * 24 * 3_600_000, now, false).unwrap());
+        assert_eq!(fresh.a, old.a);
+        assert_eq!(heat_fill(0, now, false), None);
+        // a date in the future (a clock that was ahead) counts as just now
+        assert_eq!(heat_fill(now + 3_600_000, now, true).map(|c| c.h), heat_fill(now, now, true).map(|c| c.h));
     }
 }
