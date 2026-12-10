@@ -77,6 +77,9 @@ pub struct RecycleView {
     /// A plain press on a row, while the button is held: the place in `order` it was on. Moving over other rows selects the run
     /// between (`rf_core::recycle_bin::sweep_selection`).
     sweep: Option<usize>,
+    /// A plain press on a row that was already selected, while the button is held: that row and where the press was. Moving the
+    /// pointer a few pixels drags the selection out of the bin (issue 1817); let go without that, the row alone is selected.
+    drag_from: Option<(usize, Point<Pixels>)>,
     /// A selection box drawn from the list's empty space (issue 200), while the button is held.
     band: Option<Band>,
     /// A row took the press now being handled (the list under it does not start a box then).
@@ -139,6 +142,7 @@ impl RecycleView {
             selected: HashSet::new(),
             anchor: None,
             sweep: None,
+            drag_from: None,
             band: None,
             row_hit: false,
             scroll: UniformListScrollHandle::new(),
@@ -226,6 +230,41 @@ impl RecycleView {
             self.status = None;
             self.run(cx, move || rf_win::recycle::restore(&items));
         }
+    }
+
+    /// Drags the selected rows out of the bin, as File Explorer does (issue 1817): let go over a folder (ours or Explorer's), they are
+    /// restored there under their own names. The bin is read again when the drag is over, and once more a moment later (a drop on one
+    /// of our windows restores on the shell's thread after the drag has ended).
+    fn drag_rows_out(&mut self, cx: &mut Context<Self>) {
+        let keys: Vec<String> = rf_core::recycle_bin::command_targets(&self.order, &self.selected)
+            .into_iter()
+            .filter_map(|i| self.items.get(i))
+            .map(|it| rf_core::recycle_bin::key_of(&it.parsing_path))
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+        }
+        rf_win::dnd::drag_asked();
+        let (tx, rx) = futures::channel::oneshot::channel::<()>();
+        rf_win::sta::run_drag(move |owner| {
+            if let Err(e) = rf_win::recycle::drag_out(owner, ui_thread, &keys) {
+                log::warn!("recycle bin: drag: {e:#}");
+            }
+            let _ = tx.send(());
+        });
+        cx.spawn(async move |this, cx| {
+            if rx.await.is_err() {
+                return;
+            }
+            let _ = this.update(cx, |v, cx| v.reload(cx));
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |v, cx| v.reload(cx));
+        })
+        .detach();
     }
 
     /// Ctrl+X: the selected items go to the clipboard to be pasted into another folder (`rf_win::recycle::cut`).
@@ -555,6 +594,11 @@ impl RecycleView {
 
     fn end_press(&mut self, cx: &mut Context<Self>) {
         self.sweep = None;
+        // a press on a selected row that never became a drag: a plain click, the row alone
+        if let Some((i, _)) = self.drag_from.take() {
+            (self.selected, self.anchor) = rf_core::recycle_bin::click_selection(&self.order, &self.selected, self.anchor, i, false, false);
+            cx.notify();
+        }
         if self.band.take().is_some() {
             cx.notify();
         }
@@ -808,6 +852,14 @@ impl Render for RecycleView {
                                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                                         this.row_hit = true;
                                         window.focus(&this.focus, cx);
+                                        // a plain press on a selected row may begin a drag of the selection (issue 1817): it is kept until the
+                                        // pointer moves or the button is let go (`drag_rows_out`, `end_press`)
+                                        let plain = !ev.modifiers.control && !ev.modifiers.shift;
+                                        if plain && this.selected.contains(&i) {
+                                            this.drag_from = Some((i, ev.position));
+                                            this.sweep = None;
+                                            return;
+                                        }
                                         // plain, Ctrl (one more or one less) and Shift (the run from the last clicked row), as in the folder list
                                         let (selected, anchor) = rf_core::recycle_bin::click_selection(&this.order, &this.selected, this.anchor, i, ev.modifiers.control, ev.modifiers.shift);
                                         (this.selected, this.anchor) = (selected, anchor);
@@ -816,6 +868,15 @@ impl Render for RecycleView {
                                     }),
                                 )
                                 .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                                    if let Some((_, at)) = this.drag_from {
+                                        if ev.pressed_button != Some(MouseButton::Left) {
+                                            this.drag_from = None;
+                                        } else if (ev.position.x - at.x).abs() > px(4.) || (ev.position.y - at.y).abs() > px(4.) {
+                                            this.drag_from = None;
+                                            this.drag_rows_out(cx);
+                                        }
+                                        return;
+                                    }
                                     let Some(from) = this.sweep else { return };
                                     if ev.pressed_button != Some(MouseButton::Left) {
                                         this.sweep = None;

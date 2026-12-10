@@ -6898,6 +6898,17 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     if sources.is_empty() {
         return;
     }
+    // items of the Recycle Bin, dragged from our bin page or from File Explorer's (issue 1817): the drop names their `$R` entries, so
+    // the shell restores them here under their own names (`rf_win::recycle::drop_into`); our engine would move them as `$R…`
+    if sources.iter().any(|p| rf_win::recycle::in_bin(p)) {
+        rf_win::sta::run(move |owner| {
+            if let Err(e) = rf_win::recycle::drop_into(owner, &dest, &sources) {
+                log::warn!("drop from the Recycle Bin: {e:#}");
+            }
+        });
+        after(cx);
+        return;
+    }
     // dragged with the right button: asked first, as File Explorer asks (discussion 528)
     if gpui_windows::dnd_hint::right_button() {
         ask_drop(sources, dest, Box::new(after), cx);
