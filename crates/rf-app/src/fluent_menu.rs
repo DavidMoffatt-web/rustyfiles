@@ -718,6 +718,11 @@ fn open_level(
         } else {
             theme::window_material(background)
         },
+        // GPUI draws a window that is not the active one at 30 frames a second at most (`inactive_frame_interval`, 33 ms), and a
+        // submenu's window never is: the keys stay with the first level. Its highlight then came up to 33 ms after the pointer and
+        // its glide ran in three or four steps, two rows behind a moving pointer (Discord, 2026-12-10: measured with the pointer of a
+        // real hand, the first level drew every 3 ms and the submenu every 33 ms). A menu's window lives only while the menu is open.
+        inactive_frame_interval: None,
         ..Default::default()
     };
     let r = cx.open_window(opts, move |w, cx| {
