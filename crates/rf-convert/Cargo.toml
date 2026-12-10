@@ -12,6 +12,8 @@ image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ic
 rf-jxl = { path = "../rf-jxl" }
 # (Markdown as GitHub writes it, for the text conversions; already in the tree through gpui-component)
 markdown = "1.0.0"
+# (the animated GIF of a video is written frame by frame, not held whole; the same crate the image crate writes GIFs with, already in the tree)
+gif = "0.14"
 
 [dev-dependencies]
 # (the reference decoder for our own JPEG XL files, as in rf-jxl's tests)

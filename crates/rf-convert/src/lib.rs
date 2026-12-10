@@ -14,8 +14,10 @@
 //! * WebP is written without loss only: there is no lossy WebP encoder in pure Rust.
 
 pub mod text;
+pub mod video;
 
 pub use text::{TextFormat, convert_text_file, text_targets};
+pub use video::{VideoJob, VideoOptions, VideoQuality, VideoTarget, is_video, video_targets};
 
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
