@@ -136,6 +136,12 @@ impl VideoInfo {
         let (n, d) = self.par;
         if n > d && d > 0 { ((self.width as u64 * n as u64 / d as u64) as u32, self.height) } else { (self.width, self.height) }
     }
+
+    /// [`Self::shown`] turned the way the Source Reader gives the pictures: upright (a clip filmed sideways is taller than wide).
+    fn upright(&self) -> (u32, u32) {
+        let (w, h) = self.shown();
+        if self.rotation == 90 || self.rotation == 270 { (h, w) } else { (w, h) }
+    }
 }
 
 fn video_info(t: &IMFMediaType) -> Result<VideoInfo> {
@@ -362,7 +368,7 @@ fn transcode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     let native = unsafe { reader.GetNativeMediaType(vidx, 0)? };
     let info = real_rate(&job.source, video_info(&native)?);
     let duration = duration_100ns(&reader);
-    let (sw, sh) = info.shown();
+    let (sw, sh) = info.upright();
     let (w, h) = video::fit_short_side(sw, sh, job.options.short_side);
     let fps = info.fps();
 
@@ -389,10 +395,6 @@ fn transcode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
         if !hevc {
             // (High profile: what a phone or a TV plays, and what the encoders do best)
             out.SetUINT32(&MF_MT_MPEG2_PROFILE, 100)?;
-        }
-        if info.rotation != 0 {
-            // (the new file carries the same "turn it upright" note as the old one)
-            out.SetUINT32(&MF_MT_VIDEO_ROTATION, info.rotation)?;
         }
         let sink_v = writer.AddStream(&out)?;
         writer
@@ -591,10 +593,10 @@ fn open_frames(source: &Path, size: impl Fn(u32, u32) -> (u32, u32)) -> Result<F
     let info = real_rate(source, video_info(&unsafe { reader.GetNativeMediaType(vidx, 0)? })?);
     let duration = duration_100ns(&reader);
     select_only(&reader, &[vidx])?;
-    let (sw, sh) = info.shown();
-    // (a video that is filmed sideways has its coded size turned: the picture is turned after, so the size asked for is the shown one)
-    let (cw, ch) = if info.rotation == 90 || info.rotation == 270 { size(sh, sw) } else { size(sw, sh) };
-    let (w, h) = if info.rotation == 90 || info.rotation == 270 { (ch, cw) } else { (cw, ch) };
+    let (sw, sh) = info.upright();
+    // (Measured on Windows 11 with a clip carrying a 90 degree "turn it upright" note: the Source Reader's video processor turns the
+    // pictures upright by itself, so the size asked for is the upright one and nothing is turned here or noted again in an MP4.)
+    let (w, h) = size(sw, sh);
     unsafe { reader.SetCurrentMediaType(vidx, None, &video_type(&MFVideoFormat_RGB32, w, h, &info)?) }
         .context("Windows cannot give this video's pictures as colours")?;
     let cur = unsafe { reader.GetCurrentMediaType(vidx)? };
@@ -628,7 +630,7 @@ impl Frames {
         })();
         unsafe { buf.Unlock()? };
         let pixels = result?;
-        Ok(video::rotate_rgba(&pixels, self.width, self.height, self.info.rotation))
+        Ok((self.width, self.height, pixels))
     }
 
     /// The next sample of the video: `(time, sample)`, `None` at its end.
@@ -695,7 +697,7 @@ fn gif(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     let secs = frames.duration as f64 / 1e7;
     let fps = video::gif_fps(job.options.fps, secs);
     let step = 1e7 / fps;
-    let (w, h) = if frames.info.rotation == 90 || frames.info.rotation == 270 { (frames.height, frames.width) } else { (frames.width, frames.height) };
+    let (w, h) = (frames.width, frames.height);
     let file = std::fs::OpenOptions::new().write(true).truncate(true).open(&job.dest)?;
     let mut gif = GifWriter::new(std::io::BufWriter::new(file), w, h)?;
     check(rep, 0.0)?;
