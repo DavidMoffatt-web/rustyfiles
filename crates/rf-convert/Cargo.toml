@@ -12,6 +12,11 @@ image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ic
 rf-jxl = { path = "../rf-jxl" }
 # (Markdown as GitHub writes it, for the text conversions; already in the tree through gpui-component)
 markdown = "1.0.0"
+calamine = "0.40.0"
+rust_xlsxwriter = "0.105.0"
+zip.workspace = true
+serde_json.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 # (the reference decoder for our own JPEG XL files, as in rf-jxl's tests)

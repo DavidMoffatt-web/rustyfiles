@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use rf_convert::{PictureFormat, PictureOptions, TextFormat};
+use rf_convert::{PictureFormat, PictureOptions, TableFormat, TableOptions, TextFormat};
 
 pub const ARG: &str = "convert";
 
@@ -16,6 +16,8 @@ pub const ARG: &str = "convert";
 pub enum Target {
     Picture(PictureFormat),
     Text(TextFormat),
+    /// A table or data format (csv, tsv, xlsx, ods, json). `md` and `html` are text formats here; for a table file they mean a table.
+    Table(TableFormat),
 }
 
 /// What the command line asks for.
@@ -25,14 +27,16 @@ pub struct Job {
     pub format: Target,
     pub quality: u8,
     pub max_side: Option<u32>,
+    pub table: TableOptions,
 }
 
-const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|jxl|bmp|tif|gif|ico|qoi|md|html|txt> [--quality 1-100] [--max <pixels>]";
+const USAGE: &str = "usage: rustyfiles convert <files...> --to <png|jpg|webp|jxl|bmp|tif|gif|ico|qoi|md|html|txt|csv|tsv|xlsx|ods|json> [--quality 1-100] [--max <pixels>] [--semicolon] [--compact]";
 
 /// Reads the words after `convert`. A format is named by its extension (`png`, `jpg`, `jpeg`, `tiff`, `jxl`…), in any case.
 pub fn parse(args: &[String]) -> Result<Job, String> {
     let mut files = Vec::new();
     let (mut format, mut quality, mut max_side) = (None, 90u8, None);
+    let mut table = TableOptions::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
@@ -40,7 +44,10 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
             "--to" => {
                 let v = value("--to")?;
                 let ext = v.trim_start_matches('.').to_ascii_lowercase();
-                let target = PictureFormat::of_ext(&ext).map(Target::Picture).or_else(|| TextFormat::of_ext(&ext).map(Target::Text));
+                let target = PictureFormat::of_ext(&ext)
+                    .map(Target::Picture)
+                    .or_else(|| TextFormat::of_ext(&ext).map(Target::Text))
+                    .or_else(|| TableFormat::of_ext(&ext).map(Target::Table));
                 format = Some(target.ok_or_else(|| format!("unknown format: {v}"))?);
             }
             "--quality" => {
@@ -51,6 +58,9 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
                 let v = value("--max")?;
                 max_side = Some(v.parse::<u32>().ok().filter(|m| *m >= 1).ok_or_else(|| format!("--max takes a number of pixels, not {v}"))?);
             }
+            // (CSV with semicolons, JSON on one line)
+            "--semicolon" => table.semicolon = true,
+            "--compact" => table.compact_json = true,
             s if s.starts_with("--") => return Err(format!("unknown option: {s}")),
             s => files.push(PathBuf::from(s)),
         }
@@ -59,7 +69,7 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
     if files.is_empty() {
         return Err("no files given".into());
     }
-    Ok(Job { files, format, quality, max_side })
+    Ok(Job { files, format, quality, max_side, table })
 }
 
 /// Runs `rustyfiles convert …` (the words after `convert`). The exit code.
@@ -85,11 +95,15 @@ pub fn run(args: &[String]) -> i32 {
             outcomes.extend(rf_win::convert::pictures(&pictures, format, &options, &never, &|_, _, _| {}));
             outcomes
         }
-        // (text files are quick: one after another)
+        // (text files are quick: one after another; a table file asked for `md` or `html` is a table, not text)
         Target::Text(format) => files
             .iter()
-            .map(|f| rf_win::convert::Outcome { source: f.clone(), result: rf_convert::convert_text_file(f, format) })
+            .flat_map(|f| match TableFormat::reads(&rf_convert::ext_of(f)).then(|| TableFormat::of_target_name(format.ext())).flatten() {
+                Some(table) => table_outcomes(f, table, &job.table),
+                None => vec![rf_win::convert::Outcome { source: f.clone(), result: rf_convert::convert_text_file(f, format) }],
+            })
             .collect(),
+        Target::Table(format) => files.iter().flat_map(|f| table_outcomes(f, format, &job.table)).collect(),
     };
     let mut failed = 0;
     for o in &outcomes {
@@ -104,10 +118,18 @@ pub fn run(args: &[String]) -> i32 {
     i32::from(failed > 0 || outcomes.len() < files.len())
 }
 
+/// One table file converted: a line for each new file (a workbook of sheets can make several), or one line with the reason.
+fn table_outcomes(source: &PathBuf, format: TableFormat, options: &TableOptions) -> Vec<rf_win::convert::Outcome> {
+    match rf_convert::convert_table_file(source, format, options) {
+        Ok(made) => made.into_iter().map(|new| rf_win::convert::Outcome { source: source.clone(), result: Ok(new) }).collect(),
+        Err(e) => vec![rf_win::convert::Outcome { source: source.clone(), result: Err(e) }],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Job, Target, parse};
-    use rf_convert::{PictureFormat, TextFormat};
+    use rf_convert::{PictureFormat, TableFormat, TextFormat};
     use std::path::PathBuf;
 
     fn words(s: &str) -> Vec<String> {
@@ -118,10 +140,12 @@ mod tests {
     fn a_command_line_is_read_and_a_wrong_one_is_said() {
         assert_eq!(
             parse(&words("a.png b.heic --to JPG --quality 80 --max 1920")),
-            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920) })
+            Ok(Job { files: vec![PathBuf::from("a.png"), PathBuf::from("b.heic")], format: Target::Picture(PictureFormat::Jpeg), quality: 80, max_side: Some(1920), table: Default::default() })
         );
         assert_eq!(parse(&words("x.png --to .webp")).map(|j| (j.format, j.quality, j.max_side)), Ok((Target::Picture(PictureFormat::Webp), 90, None)));
         assert_eq!(parse(&words("notes.md --to HTML")).map(|j| j.format), Ok(Target::Text(TextFormat::Html)));
+        assert_eq!(parse(&words("a.xlsx --to csv --semicolon")).map(|j| (j.format, j.table.semicolon)), Ok((Target::Table(TableFormat::Csv), true)));
+        assert_eq!(parse(&words("a.csv --to json --compact")).map(|j| (j.format, j.table.compact_json)), Ok((Target::Table(TableFormat::Json), true)));
         assert!(parse(&words("x.png")).is_err(), "no format");
         assert!(parse(&words("--to png")).is_err(), "no files");
         assert!(parse(&words("x.png --to docx")).is_err());
