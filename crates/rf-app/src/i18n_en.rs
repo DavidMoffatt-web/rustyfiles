@@ -2063,11 +2063,11 @@ pub const EN: &[(&str, &str)] = &[
     ("Yol yaz…", "Type a path…"),
     ("Çift tıklamada ilk programla aç", "Open with the first program on a double click"),
     (
-        "Windows' own apps open the one file, not its folder",
+        "Windows'un kendi uygulamaları klasörü değil, yalnızca dosyayı açsın",
         "Windows' own apps open the one file, not its folder",
     ),
     (
-        "Photos and Media Player show the folder's other pictures beside the one you opened, so Previous and Next walk the folder as they do from Explorer. That is also why Windows asks \"Is this from a trusted source?\" for a downloaded picture: the process that opened it ends before the app looks. On, the file goes to the app on its own, as \"Open with\" does: no question, and Previous and Next stay inside that picture.",
+        "Fotoğraflar ve Medya Oynatıcı, açtığınız resmin yanında klasördeki diğer resimleri de gösterir; Önceki ve Sonraki, Explorer'dan açıldığı gibi klasörde gezinir. İndirilmiş bir resim için Windows'un \"Bu güvenilir bir kaynaktan mı?\" diye sormasının nedeni de budur: resmi açan süreç, uygulama bakmadan önce kapanır. Açıkken dosya uygulamaya tek başına gider, \"Birlikte aç\" gibi: soru sorulmaz, Önceki ve Sonraki de yalnızca o resimde kalır.",
         "Photos and Media Player show the folder's other pictures beside the one you opened, so Previous and Next walk the folder as they do from Explorer. That is also why Windows asks \"Is this from a trusted source?\" for a downloaded picture: the process that opened it ends before the app looks. On, the file goes to the app on its own, as \"Open with\" does: no question, and Previous and Next stay inside that picture.",
     ),
     ("Program başlatılamadı", "The program could not be started"),
