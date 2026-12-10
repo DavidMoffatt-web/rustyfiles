@@ -192,8 +192,7 @@ pub fn pdf_pages_options_dialog(items: Vec<PathBuf>, format: PictureFormat, wind
     let dpi = std::rc::Rc::new(std::cell::Cell::new(2usize));
     let quality = std::rc::Rc::new(std::cell::Cell::new(3usize));
     let key = format!("pdfpages:{}", format.label());
-    crate::convert_defaults::apply(cx, &key, &[&dpi, &quality]);
-    let (check, keep) = crate::convert_defaults::check();
+    let (check, keep, reset) = crate::convert_defaults::prepare(cx, &key, &[&dpi, &quality]);
     let mut choices = vec![Choice { label: t!("Çözünürlük").into(), options: DPIS.iter().map(|d| SharedString::from(format!("{d} dpi"))).collect(), selected: dpi.clone() }];
     if format.lossy() {
         choices.push(Choice { label: t!("Kalite").into(), options: QUALITIES.iter().map(|q| SharedString::from(q.to_string())).collect(), selected: quality.clone() });
@@ -209,7 +208,7 @@ pub fn pdf_pages_options_dialog(items: Vec<PathBuf>, format: PictureFormat, wind
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], reset, window, cx);
 }
 
 /// The PDF pages dialog's rows as options and a resolution.
@@ -232,8 +231,7 @@ pub fn pictures_pdf_defaults(cx: &App) -> PictureOptions {
 pub fn pictures_pdf_options_dialog(items: Vec<PathBuf>, one_file: bool, window: &mut Window, cx: &mut App) {
     use crate::prompt::{Button, Choice, Kind};
     let quality = std::rc::Rc::new(std::cell::Cell::new(3usize));
-    crate::convert_defaults::apply(cx, "picturespdf", &[&quality]);
-    let (check, keep) = crate::convert_defaults::check();
+    let (check, keep, reset) = crate::convert_defaults::prepare(cx, "picturespdf", &[&quality]);
     let choices = vec![Choice { label: t!("Kalite").into(), options: QUALITIES.iter().map(|q| SharedString::from(q.to_string())).collect(), selected: quality.clone() }];
     let title = t!("{format} biçimine dönüştür").replace("{format}", "PDF");
     let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
@@ -246,7 +244,7 @@ pub fn pictures_pdf_options_dialog(items: Vec<PathBuf>, one_file: bool, window: 
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], reset, window, cx);
 }
 
 #[cfg(test)]

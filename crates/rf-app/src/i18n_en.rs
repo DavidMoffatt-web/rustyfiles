@@ -960,6 +960,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Dönüştürme halkası", "Convert ring"),
     ("Bu ayarlar varsayılan olsun", "Make these the defaults"),
     ("Tek tıkla dönüştürmede de", "For a plain click too"),
+    ("Varsayılanı sıfırla", "Reset the defaults"),
     ("Bir dosyaya orta tıklayınca ya da dosyaları sürüklerken geldikleri klasörde bir an durunca biçimler imlecin çevresinde açılır. Bir biçimde uzun durunca dönüştürme ayarları açılır.", "Middle-click a file, or pause for a moment while dragging files over the folder they came from, and their formats open around the pointer. Stay on a format to open its conversion settings."),
     ("Yeni sekmede adres çubuğuna yaz", "Type in the address bar of a new tab"),
     ("Ctrl+T ve + düğmesi: bir yolu hemen yazabilir ya da yapıştırabilirsiniz", "Ctrl+T and the + button: type or paste a path at once"),

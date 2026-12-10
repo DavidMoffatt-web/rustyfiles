@@ -1399,8 +1399,7 @@ fn audio_options_dialog(items: Vec<PathBuf>, format: rf_convert::AudioFormat, wi
     let cell = || std::rc::Rc::new(std::cell::Cell::new(0usize));
     let (bitrate, rate, channels, bits, tags) = (std::rc::Rc::new(std::cell::Cell::new(3usize)), cell(), cell(), cell(), cell());
     let key = format!("audio:{}", format.label());
-    crate::convert_defaults::apply(cx, &key, &[&bitrate, &rate, &channels, &bits, &tags]);
-    let (check, keep) = crate::convert_defaults::check();
+    let (check, keep, reset) = crate::convert_defaults::prepare(cx, &key, &[&bitrate, &rate, &channels, &bits, &tags]);
     let same = || SharedString::from(t!("Kaynağın aynısı"));
     let mut choices = Vec::new();
     if format.lossy() {
@@ -1434,7 +1433,7 @@ fn audio_options_dialog(items: Vec<PathBuf>, format: rf_convert::AudioFormat, wi
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], reset, window, cx);
 }
 
 
@@ -1535,8 +1534,7 @@ fn table_options_dialog(items: Vec<PathBuf>, format: rf_convert::TableFormat, wi
         (t!("Düzen").into(), vec![t!("Girintili").into(), t!("Tek satır").into()])
     };
     let key = format!("table:{}", format.label());
-    crate::convert_defaults::apply(cx, &key, &[&pick]);
-    let (check, keep) = crate::convert_defaults::check();
+    let (check, keep, reset) = crate::convert_defaults::prepare(cx, &key, &[&pick]);
     let choices = vec![Choice { label, options, selected: pick.clone() }];
     let title = t!("{format} biçimine dönüştür").replace("{format}", format.label());
     let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
@@ -1548,7 +1546,7 @@ fn table_options_dialog(items: Vec<PathBuf>, format: rf_convert::TableFormat, wi
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], reset, window, cx);
 }
 
 /// A table dialog's row as options: the second choice is a semicolon for CSV, one line for JSON.
@@ -1670,8 +1668,7 @@ fn convert_options_dialog(items: Vec<PathBuf>, format: rf_convert::PictureFormat
     let metadata = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let frames = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let key = format!("picture:{}", format.label());
-    crate::convert_defaults::apply(cx, &key, &[&quality, &side, &metadata, &frames]);
-    let (check, keep) = crate::convert_defaults::check();
+    let (check, keep, reset) = crate::convert_defaults::prepare(cx, &key, &[&quality, &side, &metadata, &frames]);
     let mut choices = Vec::new();
     if format.lossy() {
         // (WebP: the last quality, 100, is the lossless file)
@@ -1709,7 +1706,7 @@ fn convert_options_dialog(items: Vec<PathBuf>, format: rf_convert::PictureFormat
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], reset, window, cx);
 }
 
 /// The "Sıkıştır" submenu for `items`: the archive dialog, then ZIP, 7z and (with WinRAR) RAR at once. Also the toolbar's Compress

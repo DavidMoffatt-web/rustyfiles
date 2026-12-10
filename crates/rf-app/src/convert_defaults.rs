@@ -34,6 +34,31 @@ pub fn save(cx: &mut App, key: &str, cells: &[&Rc<Cell<usize>>]) {
     });
 }
 
+/// A dialog's defaults in one call: the rows set from the kept ones, the "keep" check box and its cell, and the "reset" side button
+/// (only when something is kept), which forgets the kept rows and puts the rows back as the dialog first had them.
+pub fn prepare(cx: &App, key: &str, cells: &[&Rc<Cell<usize>>]) -> (crate::prompt::Check, Rc<Cell<bool>>, Option<crate::prompt::SideButton>) {
+    let first: Vec<(Rc<Cell<usize>>, usize)> = cells.iter().map(|c| ((*c).clone(), c.get())).collect();
+    let kept = rows(cx, key, cells.len()).is_some();
+    apply(cx, key, cells);
+    let (check, keep) = check();
+    let key = key.to_string();
+    let reset = kept.then(|| crate::prompt::SideButton {
+        icon: gpui_kit::assets::IconName::RotateCcw,
+        tip: crate::t!("Varsayılanı sıfırla").into(),
+        run: Rc::new(move |cx: &mut App| {
+            for (c, v) in &first {
+                c.set(*v);
+            }
+            let key = key.clone();
+            crate::settings::update(cx, move |s| {
+                s.convert_defaults.remove(&key);
+            });
+            false
+        }),
+    });
+    (check, keep, reset)
+}
+
 /// The dialog's check box, and the cell that says whether it is ticked.
 pub fn check() -> (crate::prompt::Check, Rc<Cell<bool>>) {
     let on = Rc::new(Cell::new(false));

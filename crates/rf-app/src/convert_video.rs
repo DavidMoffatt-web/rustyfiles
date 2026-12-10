@@ -248,8 +248,7 @@ fn options_dialog(items: Vec<PathBuf>, target: VideoTarget, window: &mut Window,
     let side = Rc::new(Cell::new(1usize));
     let time = Rc::new(Cell::new(0usize));
     let key = format!("video:{}", label(target));
-    crate::convert_defaults::apply(cx, &key, &[&res, &quality, &fps, &side, &time]);
-    let (check, keep) = crate::convert_defaults::check();
+    let (check, keep, reset) = crate::convert_defaults::prepare(cx, &key, &[&res, &quality, &fps, &side, &time]);
     let row = |label: &str, options: Vec<SharedString>, selected: &Rc<Cell<usize>>| Choice { label: label.to_string().into(), options, selected: selected.clone() };
     let mut choices = Vec::new();
     if matches!(target, VideoTarget::Mp4H264 | VideoTarget::Mp4Hevc | VideoTarget::FramePng | VideoTarget::FrameJpeg) {
@@ -277,7 +276,7 @@ fn options_dialog(items: Vec<PathBuf>, target: VideoTarget, window: &mut Window,
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], reset, window, cx);
 }
 
 #[cfg(test)]

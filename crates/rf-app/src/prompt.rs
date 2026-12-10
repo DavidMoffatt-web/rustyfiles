@@ -48,6 +48,14 @@ pub struct Choice {
     pub selected: Rc<std::cell::Cell<usize>>,
 }
 
+/// A small icon button at the left end of the button row, for a side action that does not close the dialog (a conversion dialog's
+/// "reset the defaults", the user's 2026-12-10). `run` says whether the button stays after it ran.
+pub struct SideButton {
+    pub icon: IconName,
+    pub tip: SharedString,
+    pub run: Rc<dyn Fn(&mut App) -> bool>,
+}
+
 /// A row with a check box (a torrent's files to download): its text, a quieter note at its right (a size) and whether it is ticked.
 pub struct Check {
     pub label: SharedString,
@@ -66,6 +74,7 @@ pub struct DialogView {
     choices: Vec<Choice>,
     checks: Vec<Check>,
     buttons: Vec<Button>,
+    side: Option<SideButton>,
     focus: FocusHandle,
     /// The button the keyboard is on: it carries a ring, Enter and Space press it, Tab, Shift+Tab and the arrows move it. It starts on the
     /// main button (`main_button`); in a dialog with a text box it starts nowhere, and Tab leaves the box for the buttons.
@@ -119,20 +128,23 @@ pub fn show_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, Vec::new(), buttons, None, window, cx)
+    show_inner(title, message, input, false, choices, Vec::new(), buttons, None, None, window, cx)
 }
 
-/// `show_with` plus check boxes under the option rows (a conversion dialog's "keep these as the defaults").
+/// `show_with` plus check boxes under the option rows and a side button left of the buttons (a conversion dialog's "keep these as
+/// the defaults" and "reset the defaults").
+#[allow(clippy::too_many_arguments)]
 pub fn show_with_checks(
     title: impl Into<SharedString>,
     message: Option<String>,
     choices: Vec<Choice>,
     checks: Vec<Check>,
     buttons: Vec<Button>,
+    side: Option<SideButton>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, None, false, choices, checks, buttons, None, window, cx)
+    show_inner(title, message, None, false, choices, checks, buttons, None, side, window, cx)
 }
 
 /// A plain notice with one button.
@@ -189,13 +201,13 @@ pub fn pick_rich(
             })
         })
         .collect();
-    show_inner(title, Some(message), None, false, Vec::new(), Vec::new(), buttons, rich, window, cx);
+    show_inner(title, Some(message), None, false, Vec::new(), Vec::new(), buttons, rich, None, window, cx);
     rx
 }
 
 /// A dialog whose text box hides what is typed (passwords).
 pub fn show_secret(title: impl Into<SharedString>, message: Option<String>, placeholder: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, None, window, cx)
+    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, None, None, window, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -208,11 +220,12 @@ fn show_inner(
     checks: Vec<Check>,
     buttons: Vec<Button>,
     rich: Option<Rich>,
+    side: Option<SideButton>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let restore = window.focused(cx);
-    let parts = Parts { title: title.into(), message, input, masked, choices, checks, buttons, rich };
+    let parts = Parts { title: title.into(), message, input, masked, choices, checks, buttons, rich, side };
     // on HyperGlass the dialog is a window of its own on the same glass: a dialog drawn inside the window can
     // only be a plain card over it
     let owner_hwnd = crate::look::window::hwnd_of(window);
@@ -237,6 +250,7 @@ struct Parts {
     checks: Vec<Check>,
     buttons: Vec<Button>,
     rich: Option<Rich>,
+    side: Option<SideButton>,
 }
 
 /// The dialog as a window of its own over `window` (its owner: it stays above it and minimizes with it), centred on it, on
@@ -324,7 +338,7 @@ const PLAIN_W: f32 = 440.;
 const RICH_W: f32 = 520.;
 
 fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, cx: &mut App) -> Entity<DialogView> {
-    let Parts { title, message, input, masked, choices, checks, buttons, rich } = parts;
+    let Parts { title, message, input, masked, choices, checks, buttons, rich, side } = parts;
     cx.new(|cx| {
         let input = input.map(|(initial, placeholder)| {
             cx.new(|cx| {
@@ -356,6 +370,7 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
             choices,
             checks,
             buttons,
+            side,
             focus: cx.focus_handle(),
             keyed,
             snap_ix,
@@ -431,6 +446,35 @@ pub fn close(window: &mut Window, cx: &mut App) {
 }
 
 impl DialogView {
+    /// The buttons, with the side button (if any) at the row's left end.
+    fn button_row(&self, buttons: Div, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(side) = self.side.as_ref() else { return buttons.into_any_element() };
+        let tip = side.tip.clone();
+        let icon = div()
+            .id("dlg-side")
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::RADIUS_SM)
+            .border_1()
+            .border_color(p.border)
+            .bg(p.hover)
+            .text_color(p.text)
+            .hover(|s| s.opacity(0.9))
+            .active(|s| s.opacity(0.8))
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .child(Icon::new(side.icon).size(px(16.)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let Some(run) = this.side.as_ref().map(|s| s.run.clone()) else { return };
+                if !run(cx) {
+                    this.side = None;
+                }
+                cx.notify();
+            }));
+        h_flex().items_center().child(icon).child(div().flex_1()).child(buttons).into_any_element()
+    }
+
     fn value(&self, cx: &App) -> Option<String> {
         self.input.as_ref().map(|i| i.read(cx).value().to_string())
     }
@@ -678,7 +722,7 @@ impl Render for DialogView {
                             .children(choice_rows)
                             .when(!self.checks.is_empty(), |d| d.child(self.check_list(&p, cx))),
                     ))
-                    .child(div().px_6().py_4().bg(p.hover).border_t_1().border_color(p.divider).child(buttons))
+                    .child(div().px_6().py_4().bg(p.hover).border_t_1().border_color(p.divider).child(self.button_row(buttons, &p, cx)))
                     .with_animation("dialog-in", Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()), move |el, t| {
                         if windowed { el.opacity(t) } else { el.opacity(t).mt(px(10. * (1. - t))) }
                     }),
