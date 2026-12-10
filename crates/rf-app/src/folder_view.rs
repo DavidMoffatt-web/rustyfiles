@@ -7125,8 +7125,12 @@ impl FolderView {
             // plain files go to their programs together, as File Explorer hands a selection over (issue 1363: of several songs a
             // player that keeps one copy running took one or two, each having been started on its own)
             let mut plain = Vec::new();
+            // several folders open in tabs of their own, behind this one (discussion 1869: Enter on them did nothing)
+            let mut folders = Vec::new();
             for i in sel {
-                if !self.entries[i as usize].is_dir() {
+                if self.entries[i as usize].is_dir() {
+                    folders.extend(self.path_of(i));
+                } else {
                     if let Some(p) = self.path_of(i) {
                         if crate::nav_touch::may_hold_archive(&p) && !p.exists() && crate::archive_view::split(&p).is_some() {
                             // extracted together, one Status Center entry
@@ -7143,6 +7147,9 @@ impl FolderView {
                 std::thread::spawn(move || rf_win::openrules::open_many(plain));
             }
             crate::archive_view::open_items(cx, in_archive);
+            for dir in folders {
+                cx.emit(FolderEvent::OpenInBackgroundTab(Location::Path(dir)));
+            }
         }
     }
 
