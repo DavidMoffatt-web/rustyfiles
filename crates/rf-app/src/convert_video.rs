@@ -204,7 +204,10 @@ pub fn menu(items: &[PathBuf], targets: &[VideoTarget]) -> Vec<Item> {
                 if crate::ctx_menu::shift_down() {
                     options_dialog(items.clone(), target, window, cx);
                 } else {
-                    crate::status_center::convert_videos(cx, items.clone(), target, VideoOptions::default());
+                    let options = crate::convert_defaults::rows(cx, &format!("video:{}", label(target)), 5)
+                        .map(|v| options_from_rows(v[0], v[1], v[2], v[3], v[4]))
+                        .unwrap_or_default();
+                    crate::status_center::convert_videos(cx, items.clone(), target, options);
                 }
             })
         })
@@ -244,6 +247,9 @@ fn options_dialog(items: Vec<PathBuf>, target: VideoTarget, window: &mut Window,
     let fps = Rc::new(Cell::new(1usize));
     let side = Rc::new(Cell::new(1usize));
     let time = Rc::new(Cell::new(0usize));
+    let key = format!("video:{}", label(target));
+    crate::convert_defaults::apply(cx, &key, &[&res, &quality, &fps, &side, &time]);
+    let (check, keep) = crate::convert_defaults::check();
     let row = |label: &str, options: Vec<SharedString>, selected: &Rc<Cell<usize>>| Choice { label: label.to_string().into(), options, selected: selected.clone() };
     let mut choices = Vec::new();
     if matches!(target, VideoTarget::Mp4H264 | VideoTarget::Mp4Hevc | VideoTarget::FramePng | VideoTarget::FrameJpeg) {
@@ -264,11 +270,14 @@ fn options_dialog(items: Vec<PathBuf>, target: VideoTarget, window: &mut Window,
     let title = t!("{format} biçimine dönüştür").replace("{format}", &label(target));
     let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
     let go = Button::new(t!("Dönüştür"), Kind::Primary, move |_, _, cx| {
+        if keep.get() {
+            crate::convert_defaults::save(cx, &key, &[&res, &quality, &fps, &side, &time]);
+        }
         crate::status_center::convert_videos(cx, items.clone(), target, options_from_rows(res.get(), quality.get(), fps.get(), side.get(), time.get()));
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with(title, Some(message), None, choices, vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
 }
 
 #[cfg(test)]

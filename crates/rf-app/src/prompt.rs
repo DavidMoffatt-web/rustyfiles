@@ -122,6 +122,19 @@ pub fn show_with(
     show_inner(title, message, input, false, choices, Vec::new(), buttons, None, window, cx)
 }
 
+/// `show_with` plus check boxes under the option rows (a conversion dialog's "keep these as the defaults").
+pub fn show_with_checks(
+    title: impl Into<SharedString>,
+    message: Option<String>,
+    choices: Vec<Choice>,
+    checks: Vec<Check>,
+    buttons: Vec<Button>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    show_inner(title, message, None, false, choices, checks, buttons, None, window, cx)
+}
+
 /// A plain notice with one button.
 pub fn notice(title: impl Into<SharedString>, message: String, window: &mut Window, cx: &mut App) {
     show(title, Some(message), None, vec![Button::new(crate::t!("Tamam"), Kind::Primary, |_, _, _| Ok(()))], window, cx)

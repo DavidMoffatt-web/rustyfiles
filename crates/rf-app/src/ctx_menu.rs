@@ -1331,7 +1331,10 @@ fn audio_convert_menu(items: &[PathBuf], targets: &[rf_convert::AudioFormat]) ->
                 if shift_down() {
                     audio_options_dialog(items.clone(), format, window, cx);
                 } else {
-                    crate::status_center::convert_audio(cx, items.clone(), format, rf_convert::AudioOptions::default());
+                    let options = crate::convert_defaults::rows(cx, &format!("audio:{}", format.label()), 5)
+                        .map(|v| audio_options(v[0], v[1], v[2], v[3], v[4]))
+                        .unwrap_or_default();
+                    crate::status_center::convert_audio(cx, items.clone(), format, options);
                 }
             })
         })
@@ -1395,6 +1398,9 @@ fn audio_options_dialog(items: Vec<PathBuf>, format: rf_convert::AudioFormat, wi
     use crate::prompt::{Button, Choice, Kind};
     let cell = || std::rc::Rc::new(std::cell::Cell::new(0usize));
     let (bitrate, rate, channels, bits, tags) = (std::rc::Rc::new(std::cell::Cell::new(3usize)), cell(), cell(), cell(), cell());
+    let key = format!("audio:{}", format.label());
+    crate::convert_defaults::apply(cx, &key, &[&bitrate, &rate, &channels, &bits, &tags]);
+    let (check, keep) = crate::convert_defaults::check();
     let same = || SharedString::from(t!("Kaynağın aynısı"));
     let mut choices = Vec::new();
     if format.lossy() {
@@ -1421,11 +1427,14 @@ fn audio_options_dialog(items: Vec<PathBuf>, format: rf_convert::AudioFormat, wi
     let title = t!("{format} biçimine dönüştür").replace("{format}", format.label());
     let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
     let go = Button::new(t!("Dönüştür"), Kind::Primary, move |_, _, cx| {
+        if keep.get() {
+            crate::convert_defaults::save(cx, &key, &[&bitrate, &rate, &channels, &bits, &tags]);
+        }
         crate::status_center::convert_audio(cx, items.clone(), format, audio_options(bitrate.get(), rate.get(), channels.get(), bits.get(), tags.get()));
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with(title, Some(message), None, choices, vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
 }
 
 
@@ -1458,7 +1467,7 @@ fn picture_pdf_rows(items: &[PathBuf]) -> Vec<Item> {
             if shift_down() {
                 crate::convert_documents::pictures_pdf_options_dialog(items.clone(), one_file, window, cx);
             } else {
-                crate::convert_documents::convert_pictures_to_pdf(cx, items.clone(), rf_convert::PictureOptions::default(), one_file);
+                crate::convert_documents::convert_pictures_to_pdf(cx, items.clone(), crate::convert_documents::pictures_pdf_defaults(cx), one_file);
             }
         }));
     }
@@ -1475,7 +1484,8 @@ fn pdf_pages_menu(items: &[PathBuf]) -> Vec<Item> {
                 if shift_down() {
                     crate::convert_documents::pdf_pages_options_dialog(items.clone(), format, window, cx);
                 } else {
-                    crate::convert_documents::convert_pdf_pages(cx, items.clone(), format, rf_convert::PictureOptions::default(), 150);
+                    let (options, dpi) = crate::convert_documents::pdf_pages_defaults(cx, format);
+                    crate::convert_documents::convert_pdf_pages(cx, items.clone(), format, options, dpi);
                 }
             })
         })
@@ -1504,7 +1514,8 @@ fn table_convert_menu(items: &[PathBuf], targets: &[rf_convert::TableFormat]) ->
                 if shift_down() && matches!(format, F::Csv | F::Json) {
                     table_options_dialog(items.clone(), format, window, cx);
                 } else {
-                    crate::status_center::convert_tables(cx, items.clone(), format, rf_convert::TableOptions::default());
+                    let options = crate::convert_defaults::rows(cx, &format!("table:{}", format.label()), 1).map(|v| table_options(format, v[0])).unwrap_or_default();
+                    crate::status_center::convert_tables(cx, items.clone(), format, options);
                 }
             })
         })
@@ -1523,17 +1534,27 @@ fn table_options_dialog(items: Vec<PathBuf>, format: rf_convert::TableFormat, wi
     } else {
         (t!("Düzen").into(), vec![t!("Girintili").into(), t!("Tek satır").into()])
     };
+    let key = format!("table:{}", format.label());
+    crate::convert_defaults::apply(cx, &key, &[&pick]);
+    let (check, keep) = crate::convert_defaults::check();
     let choices = vec![Choice { label, options, selected: pick.clone() }];
     let title = t!("{format} biçimine dönüştür").replace("{format}", format.label());
     let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
     let go = Button::new(t!("Dönüştür"), Kind::Primary, move |_, _, cx| {
-        let second = pick.get() == 1;
-        let options = rf_convert::TableOptions { semicolon: second && format == rf_convert::TableFormat::Csv, compact_json: second && format == rf_convert::TableFormat::Json };
-        crate::status_center::convert_tables(cx, items.clone(), format, options);
+        if keep.get() {
+            crate::convert_defaults::save(cx, &key, &[&pick]);
+        }
+        crate::status_center::convert_tables(cx, items.clone(), format, table_options(format, pick.get()));
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with(title, Some(message), None, choices, vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
+}
+
+/// A table dialog's row as options: the second choice is a semicolon for CSV, one line for JSON.
+fn table_options(format: rf_convert::TableFormat, pick: usize) -> rf_convert::TableOptions {
+    let second = pick == 1;
+    rf_convert::TableOptions { semicolon: second && format == rf_convert::TableFormat::Csv, compact_json: second && format == rf_convert::TableFormat::Json }
 }
 
 fn text_convert_menu(items: &[PathBuf], targets: &[rf_convert::TextFormat]) -> Vec<Item> {
@@ -1573,7 +1594,10 @@ fn convert_menu(items: &[PathBuf], targets: &[rf_convert::PictureFormat]) -> Vec
                 if shift_down() {
                     convert_options_dialog(items.clone(), format, window, cx);
                 } else {
-                    crate::status_center::convert_pictures(cx, items.clone(), format, rf_convert::PictureOptions::default());
+                    let options = crate::convert_defaults::rows(cx, &format!("picture:{}", format.label()), 4)
+                        .map(|v| convert_options(v[0], v[1], v[2], v[3]))
+                        .unwrap_or_default();
+                    crate::status_center::convert_pictures(cx, items.clone(), format, options);
                 }
             })
         })
@@ -1645,6 +1669,9 @@ fn convert_options_dialog(items: Vec<PathBuf>, format: rf_convert::PictureFormat
     let side = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let metadata = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let frames = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let key = format!("picture:{}", format.label());
+    crate::convert_defaults::apply(cx, &key, &[&quality, &side, &metadata, &frames]);
+    let (check, keep) = crate::convert_defaults::check();
     let mut choices = Vec::new();
     if format.lossy() {
         // (WebP: the last quality, 100, is the lossless file)
@@ -1675,11 +1702,14 @@ fn convert_options_dialog(items: Vec<PathBuf>, format: rf_convert::PictureFormat
     let title = t!("{format} biçimine dönüştür").replace("{format}", format.label());
     let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
     let go = Button::new(t!("Dönüştür"), Kind::Primary, move |_, _, cx| {
+        if keep.get() {
+            crate::convert_defaults::save(cx, &key, &[&quality, &side, &metadata, &frames]);
+        }
         crate::status_center::convert_pictures(cx, items.clone(), format, convert_options(quality.get(), side.get(), metadata.get(), frames.get()));
         Ok(())
     });
     let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
-    crate::prompt::show_with(title, Some(message), None, choices, vec![go, cancel], window, cx);
+    crate::prompt::show_with_checks(title, Some(message), choices, vec![check], vec![go, cancel], window, cx);
 }
 
 /// The "Sıkıştır" submenu for `items`: the archive dialog, then ZIP, 7z and (with WinRAR) RAR at once. Also the toolbar's Compress
