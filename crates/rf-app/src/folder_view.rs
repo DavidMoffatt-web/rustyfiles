@@ -2232,6 +2232,10 @@ impl FolderView {
     fn load(&mut self, cx: &mut Context<Self>) {
         // (another listing: a click made before it is not the first click of a double click in it)
         self.load_serial += 1;
+        // the letters typed to select an item belong to the folder that goes: kept for their 900 ms, "s" (Enter) "d" looked for "sd" in
+        // the new folder and found nothing, so keyboard users going down three folders by first letters lost a key at each step
+        // (issue 1753)
+        self.typeahead.0.clear();
         // an item's tip is about an item of the folder that goes: it went only when the pointer moved, so after the mouse's Back
         // button it stayed on the screen over the other folder (Discord, 2026-12-10)
         crate::hover_tip::dismiss(cx);
