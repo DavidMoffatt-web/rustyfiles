@@ -103,9 +103,18 @@ pub fn is_video(ext: &str) -> bool {
     VIDEO_EXTS.contains(&ext)
 }
 
+/// What the PC's Windows can encode that not every PC can (asked of Media Foundation, see `rf_win::convert_video::encoders`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Encoders {
+    /// An HEVC video encoder (the graphics card's or the HEVC Video Extensions').
+    pub hevc: bool,
+    /// An MP3 encoder (Windows 11 no longer ships one; some PCs have one from an older Windows or an add-on).
+    pub mp3: bool,
+}
+
 /// The targets to offer for a selection of files with these extensions (lower case, no dot): nothing unless every file is a video
-/// (the entry is for a selection that converts whole). `hevc` says whether the PC has an HEVC encoder.
-pub fn video_targets<'a>(exts: impl IntoIterator<Item = &'a str>, hevc: bool) -> Vec<VideoTarget> {
+/// (the entry is for a selection that converts whole). Targets that need an encoder the PC lacks are left out.
+pub fn video_targets<'a>(exts: impl IntoIterator<Item = &'a str>, have: Encoders) -> Vec<VideoTarget> {
     let mut any = false;
     for ext in exts {
         if !is_video(ext) {
@@ -116,7 +125,7 @@ pub fn video_targets<'a>(exts: impl IntoIterator<Item = &'a str>, hevc: bool) ->
     if !any {
         return Vec::new();
     }
-    VideoTarget::ALL.into_iter().filter(|t| hevc || *t != VideoTarget::Mp4Hevc).collect()
+    VideoTarget::ALL.into_iter().filter(|t| (have.hevc || *t != VideoTarget::Mp4Hevc) && (have.mp3 || *t != VideoTarget::Mp3)).collect()
 }
 
 /// How good a video or a sound is made: the bits it may use.
@@ -239,6 +248,40 @@ pub fn video_bitrate(w: u32, h: u32, fps: f64, quality: VideoQuality, hevc: bool
     let share = if hevc { HEVC_SHARE } else { 1.0 };
     let bits = w as f64 * h as f64 * fps.clamp(1.0, 120.0) * quality.bits_per_pixel() * share;
     (bits as u64).clamp(250_000, 60_000_000) as u32
+}
+
+/// The frame rate the pictures of a video really have, from the times (100 ns units, in any order: B-frames are out of order) of
+/// some of its first pictures. `None` for fewer than 8 pictures or times that do not move. A container can state a rate that is not
+/// the real one (an MKV through Windows' source says 15 for a 30 frames-a-second video), and an encoder told the wrong rate drops
+/// pictures to meet it.
+pub fn rate_from_times(times: &[i64]) -> Option<f64> {
+    if times.len() < 8 {
+        return None;
+    }
+    // (the middle gap between pictures once in order: the pictures of a short run are not all there when B-frames come later, so
+    // the span of the times is no measure, and a few missing pictures make a few long gaps that the middle one ignores)
+    let mut sorted = times.to_vec();
+    sorted.sort_unstable();
+    let mut gaps: Vec<i64> = sorted.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 0).collect();
+    gaps.sort_unstable();
+    let middle = *gaps.get(gaps.len() / 2)?;
+    Some(1e7 / middle as f64)
+}
+
+/// A frame rate as the numerator and denominator an encoder is told: a common rate (23.976, 24, 25, 29.97, 30, 50, 59.94, 60...)
+/// when `fps` is within 1.5 % of one, else the nearest whole number (never below 1 or above 120).
+pub fn nice_rate(fps: f64) -> (u32, u32) {
+    const COMMON: [(u32, u32); 10] = [(24_000, 1001), (24, 1), (25, 1), (30_000, 1001), (30, 1), (50, 1), (60_000, 1001), (60, 1), (120, 1), (15, 1)];
+    // (an exact one first: 29.97 is NTSC, 30.0 is 30; then the nearest within a measuring error, whole rates before NTSC ones)
+    for tolerance in [0.0005, 0.015] {
+        for (n, d) in COMMON.iter().filter(|(_, d)| *d == 1).chain(COMMON.iter().filter(|(_, d)| *d != 1)) {
+            let rate = *n as f64 / *d as f64;
+            if (fps - rate).abs() <= rate * tolerance {
+                return (*n, *d);
+            }
+        }
+    }
+    (fps.round().clamp(1.0, 120.0) as u32, 1)
 }
 
 /// The AAC encoder of Windows takes four rates only: 96, 128, 160 and 192 kbit/s (in bytes a second).
@@ -424,15 +467,17 @@ mod tests {
 
     #[test]
     fn a_selection_of_videos_is_offered_the_video_targets_and_nothing_else_is() {
-        let all = video_targets(["mp4", "mkv"], true);
+        let every = Encoders { hevc: true, mp3: true };
+        let all = video_targets(["mp4", "mkv"], every);
         assert_eq!(all, VideoTarget::ALL.to_vec());
-        let no_hevc = video_targets(["mov"], false);
+        let no_hevc = video_targets(["mov"], Encoders { hevc: false, mp3: true });
         assert!(!no_hevc.contains(&VideoTarget::Mp4Hevc), "HEVC only where the PC has the encoder");
+        assert!(!video_targets(["mov"], Encoders::default()).contains(&VideoTarget::Mp3), "MP3 only where the PC has the encoder");
         assert!(no_hevc.contains(&VideoTarget::Mp4H264) && no_hevc.contains(&VideoTarget::Gif));
-        assert!(video_targets(["mp4", "txt"], true).is_empty(), "not all videos");
-        assert!(video_targets([], true).is_empty());
-        assert!(video_targets(["ts"], true).is_empty(), "a .ts is TypeScript until proven otherwise");
-        assert!(video_targets(["gif"], true).is_empty(), "a gif is a picture, the picture converter's");
+        assert!(video_targets(["mp4", "txt"], every).is_empty(), "not all videos");
+        assert!(video_targets([], every).is_empty());
+        assert!(video_targets(["ts"], every).is_empty(), "a .ts is TypeScript until proven otherwise");
+        assert!(video_targets(["gif"], every).is_empty(), "a gif is a picture, the picture converter's");
     }
 
     #[test]
@@ -504,6 +549,24 @@ mod tests {
         args[2] = "docx".into();
         assert_eq!(VideoJob::from_args(&args), None, "a target it does not know");
         assert_eq!(VideoJob::from_args(&args[..3]), None, "too few");
+    }
+
+    #[test]
+    fn the_real_frame_rate_comes_from_the_times_and_is_made_a_common_one() {
+        // 30 pictures a second, out of order and rounded to milliseconds as an MKV has them
+        let ts: Vec<i64> = [0, 33, 67, 100, 133, 167, 200, 233, 267, 300].iter().map(|ms| ms * 10_000).collect();
+        let mut shuffled = ts.clone();
+        shuffled.swap(2, 3);
+        let r = rate_from_times(&shuffled).unwrap();
+        assert!((r - 30.0).abs() < 0.5, "{r}");
+        assert_eq!(nice_rate(r), (30, 1));
+        assert_eq!(rate_from_times(&ts[..5]), None, "too few to tell");
+        assert_eq!(rate_from_times(&[5; 10]), None, "times that do not move");
+        assert_eq!(nice_rate(29.97), (30_000, 1001));
+        assert_eq!(nice_rate(23.98), (24_000, 1001));
+        assert_eq!(nice_rate(14.99), (15, 1));
+        assert_eq!(nice_rate(37.2), (37, 1));
+        assert_eq!(nice_rate(0.2), (1, 1));
     }
 
     #[test]
