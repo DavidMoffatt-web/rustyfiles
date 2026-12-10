@@ -4638,6 +4638,15 @@ impl Workspace {
         };
         let omnibar = h_flex()
             .id("omnibar")
+            // a press anywhere else (the title bar, the toolbar, the tabs: they take no focus) ends the address's editing, as Explorer's does
+            // (a Discord report, 2026-12-10: only a click in the file list ended it). The suggestions stop their own presses first.
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                if this.editing_address && !crate::fluent_menu::is_open(cx) {
+                    this.finish_address_edit();
+                    this.focus_active(window, cx);
+                    cx.notify();
+                }
+            }))
             // (one group named for what it is now: the address, whose path is its description, or the search box)
             .role(Role::Group)
             .aria_label(if searching { accessible_name(t!("Ara  (Ctrl+F)")) } else { t!("Adres").into() })
