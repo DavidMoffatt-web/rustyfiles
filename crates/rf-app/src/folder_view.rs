@@ -8682,7 +8682,9 @@ impl FolderView {
                     images.shell_icon_ui(&path.to_string_lossy(), 28, cx)
                 })
             } else {
-                None
+                self.images.update(cx, |images, cx| {
+                    images.custom_folder_icon_ui(&path, 28, cx)
+                })
             };
             let mut names = crate::icon_theme::special_folder_names(&f.path).to_vec();
             names.extend_from_slice(crate::icon_theme::FOLDER_NAMES);
