@@ -4,6 +4,7 @@ mod actions;
 mod admin_helper;
 mod torrent_choice;
 mod state_api;
+mod convert_audio;
 mod convert_cli;
 mod aliases;
 mod app_icon;
@@ -707,6 +708,11 @@ pub fn main() {
     // settings, no logging; it talks on stdin and stdout and ends with them
     if video_thumb_helper::is_arg(std::env::args().nth(1).as_deref()) {
         std::process::exit(video_thumb_helper::run());
+    }
+    // `--audio-helper <file> ...`: one audio file converted in a process of its own, nothing else (see convert_audio)
+    if convert_audio::is_arg(std::env::args().nth(1).as_deref()) {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(convert_audio::run(&rest));
     }
     // `--state`: the running rustyfiles' open folders and selection as JSON, when the user has allowed it (issue 690; see state_api)
     if std::env::args().nth(1).as_deref() == Some("--state") {

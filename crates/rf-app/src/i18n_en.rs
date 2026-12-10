@@ -2961,4 +2961,14 @@ pub const EN: &[(&str, &str)] = &[
     ("1 file with copies · {size} could be freed", "1 file with copies · {size} could be freed"),
     ("1 file could not be read (in use, no access, online only, or changed)", "1 file could not be read (in use, no access, online only, or changed)"),
     ("1 file changed since the search and was left alone.", "1 file changed since the search and was left alone."),
+    // the audio converter (Dönüştür on audio files, Shift+click)
+    ("Kaynağın aynısı", "Same as the source"),
+    ("Bit hızı", "Bitrate"),
+    ("Örnekleme hızı", "Sample rate"),
+    ("Kanallar", "Channels"),
+    ("Stereo", "Stereo"),
+    ("Mono", "Mono"),
+    ("Bit derinliği", "Bit depth"),
+    ("Etiketler (ad, sanatçı, kapak)", "Tags (title, artist, cover)"),
+    ("Koru", "Keep"),
 ];

@@ -666,6 +666,12 @@ impl FolderView {
                 let text_targets = text_convert_targets(items);
                 if !text_targets.is_empty() {
                     v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), text_convert_menu(items, &text_targets)));
+                } else {
+                    // audio files: into one another (MP3, AAC, FLAC, WAV)
+                    let audio_targets = audio_convert_targets(items);
+                    if !audio_targets.is_empty() {
+                        v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), audio_convert_menu(items, &audio_targets)));
+                    }
                 }
             }
         }
@@ -697,9 +703,9 @@ impl FolderView {
             v.push(match quick {
                 Some(to) => {
                     let list = list.clone();
-                    Item::sub_click(t!("Çıkar"), icon(L::FolderOutput), sub_items, move |_, cx| crate::status_center::extract_to(cx, list.clone(), to.clone()))
+                    Item::sub_click(t!("Atla"), icon(L::FolderOutput), sub_items, move |_, cx| crate::status_center::extract_to(cx, list.clone(), to.clone()))
                 }
-                None => Item::sub(t!("Çıkar"), icon(L::FolderOutput), sub_items),
+                None => Item::sub(t!("Atla"), icon(L::FolderOutput), sub_items),
             });
         }
         raise(&mut v, extract_from, &mut type_at);
@@ -1324,6 +1330,120 @@ fn convert_menu(items: &[PathBuf], targets: &[rf_convert::PictureFormat]) -> Vec
     rows.push(Item::Separator);
     rows.push(Item::action(t!("Shift+tık: seçenekler"), MenuIcon::None, |_, _| {}).enabled(false));
     rows
+}
+
+/// The audio formats the selection `items` can be converted to (`rf_convert::audio_targets`); empty when one of them is no audio
+/// file the converter reads.
+fn audio_convert_targets(items: &[PathBuf]) -> Vec<rf_convert::AudioFormat> {
+    let exts: Vec<String> = items.iter().map(|p| rf_convert::ext_of(p)).collect();
+    rf_convert::audio_targets(exts.iter().map(String::as_str))
+}
+
+/// The "Dönüştür" submenu of audio files: one row a target format; Shift+click asks for the bitrate, rate, channels and the rest first.
+fn audio_convert_menu(items: &[PathBuf], targets: &[rf_convert::AudioFormat]) -> Vec<Item> {
+    let mut rows: Vec<Item> = targets
+        .iter()
+        .map(|&format| {
+            let items = items.to_vec();
+            Item::action(format.label(), icon(L::FileMusic), move |window, cx| {
+                if shift_down() {
+                    audio_options_dialog(items.clone(), format, window, cx);
+                } else {
+                    crate::status_center::convert_audio(cx, items.clone(), format, rf_convert::AudioOptions::default());
+                }
+            })
+        })
+        .collect();
+    rows.push(Item::Separator);
+    rows.push(Item::action(t!("Shift+tık: seçenekler"), MenuIcon::None, |_, _| {}).enabled(false));
+    rows
+}
+
+/// What the audio options dialog's rows offer: bitrates (kbit/s) and sample rates (Hz, after "as the source's").
+const AUDIO_BITRATES: [u32; 6] = [96, 128, 160, 192, 256, 320];
+const AUDIO_RATES: [u32; 4] = [48_000, 44_100, 32_000, 22_050];
+
+/// What the dialog's rows stand for: the bitrate at `bitrate`, the sample rate at `rate` (0: the source's), the channels at `channels`
+/// (0: the source's, 1: stereo, 2: mono), the bit depth at `bits` (0: by the source, 1: 16, 2: 24) and the tags at `tags` (0: kept).
+/// A row out of range is what a plain click does.
+fn audio_options(bitrate: usize, rate: usize, channels: usize, bits: usize, tags: usize) -> rf_convert::AudioOptions {
+    rf_convert::AudioOptions {
+        bitrate_kbps: AUDIO_BITRATES.get(bitrate).copied().unwrap_or(192),
+        sample_rate: rate.checked_sub(1).and_then(|i| AUDIO_RATES.get(i)).copied(),
+        channels: match channels {
+            1 => Some(2),
+            2 => Some(1),
+            _ => None,
+        },
+        bits: match bits {
+            1 => Some(16),
+            2 => Some(24),
+            _ => None,
+        },
+        keep_tags: tags != 1,
+    }
+}
+
+#[cfg(test)]
+mod audio_convert_tests {
+    use super::{audio_convert_targets, audio_options};
+    use rf_convert::AudioFormat;
+    use std::path::PathBuf;
+
+    #[test]
+    fn audio_selections_are_offered_the_other_audio_formats() {
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(audio_convert_targets(&[p("a.WAV"), p("b.wav")]), [AudioFormat::Mp3, AudioFormat::Flac, AudioFormat::M4a]);
+        assert_eq!(audio_convert_targets(&[p("a.opus")]), AudioFormat::ALL);
+        assert!(audio_convert_targets(&[p("a.mp3"), p("b.png")]).is_empty());
+        assert!(audio_convert_targets(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_audio_options_rows_stand_for_options() {
+        assert_eq!(audio_options(3, 0, 0, 0, 0), rf_convert::AudioOptions::default(), "the rows as the dialog opens: what a plain click does");
+        let o = audio_options(1, 2, 2, 2, 1);
+        assert_eq!((o.bitrate_kbps, o.sample_rate, o.channels, o.bits, o.keep_tags), (128, Some(44_100), Some(1), Some(24), false));
+        assert_eq!(audio_options(99, 99, 99, 99, 99).bitrate_kbps, 192);
+    }
+}
+
+/// Shift+click on a target of "Dönüştür" for audio: the bitrate, sample rate, channels, bit depth and tags, then the conversion.
+fn audio_options_dialog(items: Vec<PathBuf>, format: rf_convert::AudioFormat, window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Choice, Kind};
+    let cell = || std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let (bitrate, rate, channels, bits, tags) = (std::rc::Rc::new(std::cell::Cell::new(3usize)), cell(), cell(), cell(), cell());
+    let same = || SharedString::from(t!("Kaynağın aynısı"));
+    let mut choices = Vec::new();
+    if format.lossy() {
+        choices.push(Choice { label: t!("Bit hızı").into(), options: AUDIO_BITRATES.iter().map(|b| SharedString::from(format!("{b} kb/s"))).collect(), selected: bitrate.clone() });
+    }
+    choices.push(Choice {
+        label: t!("Örnekleme hızı").into(),
+        options: std::iter::once(same()).chain(AUDIO_RATES.iter().map(|r| SharedString::from(format!("{r} Hz")))).collect(),
+        selected: rate.clone(),
+    });
+    choices.push(Choice {
+        label: t!("Kanallar").into(),
+        options: vec![same(), SharedString::from(t!("Stereo")), SharedString::from(t!("Mono"))],
+        selected: channels.clone(),
+    });
+    if format.has_bit_depth() {
+        choices.push(Choice { label: t!("Bit derinliği").into(), options: vec![SharedString::from(t!("Otomatik")), "16".into(), "24".into()], selected: bits.clone() });
+    }
+    choices.push(Choice {
+        label: t!("Etiketler (ad, sanatçı, kapak)").into(),
+        options: vec![SharedString::from(t!("Koru")), SharedString::from(t!("Atla"))],
+        selected: tags.clone(),
+    });
+    let title = t!("{format} biçimine dönüştür").replace("{format}", format.label());
+    let message = format!("{}: {}", t!("Seçili"), crate::i18n::items(items.len()));
+    let go = Button::new(t!("Dönüştür"), Kind::Primary, move |_, _, cx| {
+        crate::status_center::convert_audio(cx, items.clone(), format, audio_options(bitrate.get(), rate.get(), channels.get(), bits.get(), tags.get()));
+        Ok(())
+    });
+    let cancel = Button::new(t!("İptal"), Kind::Normal, |_, _, _| Ok(()));
+    crate::prompt::show_with(title, Some(message), None, choices, vec![go, cancel], window, cx);
 }
 
 /// The qualities and the longest sides the options dialog offers.
