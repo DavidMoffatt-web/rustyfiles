@@ -40,7 +40,7 @@ jobs:
             | ($t | test("\\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring|downloadfile|start-bitstransfer|curl(\\.exe)?|wget|certutil|bitsadmin)\\b"; "i")) as $fetch
             | ($t | test("\\b(iex|invoke-expression)\\b|\\|\\s*(powershell|pwsh|cmd|sh|bash)\\b"; "i")) as $run
             | ($t | test("-(e|enc|encodedcommand)\\s+[A-Za-z0-9+/=]{40,}|\\bmshta(\\.exe)?\\s+(https?|javascript|vbscript):"; "i")) as $alone
-            | ($t | test("-f\\s*[\"']|\\[char\\]|frombase64string"; "i")) as $hidden
+            | ($t | test("-f\\s*[\"\\x27]|\\[char\\]|frombase64string"; "i")) as $hidden
             | ($t | test("get\\.scoop\\.sh|github\\.com/gelenmedya/|githubusercontent\\.com/gelenmedya/"; "i")) as $allowed
             | $alone or ($fetch and $run and ($hidden or ($allowed | not)))'
           if [ -n "$(jq -r '.comment.id // empty' "$ev")" ]; then
