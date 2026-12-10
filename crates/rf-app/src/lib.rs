@@ -5,6 +5,7 @@ mod admin_helper;
 mod torrent_choice;
 mod state_api;
 mod convert_cli;
+mod convert_documents;
 mod aliases;
 mod app_icon;
 mod background;

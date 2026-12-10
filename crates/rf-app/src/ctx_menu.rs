@@ -657,15 +657,28 @@ impl FolderView {
             let targets = convert_targets(items);
             let archive_targets = archive_convert_targets(items);
             if !targets.is_empty() {
-                v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), convert_menu(items, &targets)));
+                let mut rows = convert_menu(items, &targets);
+                // (pictures can also be one PDF: the rows go above the "Shift+click" hint)
+                let at = rows.len().saturating_sub(2);
+                rows.splice(at..at, picture_pdf_rows(items));
+                v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), rows));
             } else if !archive_targets.is_empty() {
                 // archives: into another archive format, each beside itself (the converter's step 1e)
                 v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), archive_convert_menu(items, &archive_targets)));
             } else {
                 // text files: plain text, Markdown and HTML into one another
                 let text_targets = text_convert_targets(items);
-                if !text_targets.is_empty() {
-                    v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), text_convert_menu(items, &text_targets)));
+                // documents: Markdown, HTML and text into PDF and DOCX; DOCX, EPUB and ODT into text; a PDF into its pages
+                let doc_targets = crate::convert_documents::doc_targets(items);
+                if !text_targets.is_empty() || !doc_targets.is_empty() {
+                    let mut rows = if text_targets.is_empty() { Vec::new() } else { text_convert_menu(items, &text_targets) };
+                    // (what the text rows already offer is not offered twice)
+                    let rest: Vec<rf_convert::DocFormat> =
+                        doc_targets.into_iter().filter(|f| text_targets.is_empty() || matches!(f, rf_convert::DocFormat::Pdf | rf_convert::DocFormat::Docx)).collect();
+                    rows.extend(document_menu(items, &rest));
+                    v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), rows));
+                } else if crate::convert_documents::all_pdf(items) {
+                    v.push(Item::sub(t!("Dönüştür"), icon(L::Replace), pdf_pages_menu(items)));
                 }
             }
         }
@@ -1287,6 +1300,62 @@ fn text_convert_menu(items: &[PathBuf], targets: &[rf_convert::TextFormat]) -> V
             Item::action(format.label().to_string(), icon(L::FileText), move |_, cx| crate::status_center::convert_texts(cx, items.clone(), format))
         })
         .collect()
+}
+
+/// The document family's rows (PDF, DOCX, and text from a DOCX / EPUB / ODT): one conversion of each selected file, beside it.
+fn document_menu(items: &[PathBuf], targets: &[rf_convert::DocFormat]) -> Vec<Item> {
+    targets
+        .iter()
+        .map(|&format| {
+            let items = items.to_vec();
+            Item::action(format.label().to_string(), icon(L::FileText), move |_, cx| crate::convert_documents::convert_documents(cx, items.clone(), format))
+        })
+        .collect()
+}
+
+/// A selection of pictures into a PDF: one file with a page a picture, in the selection's name order (and, for more than one
+/// picture, a PDF each). Shift+click asks for the quality first.
+fn picture_pdf_rows(items: &[PathBuf]) -> Vec<Item> {
+    let mut rows = Vec::new();
+    for one_file in [true, false] {
+        if !one_file && items.len() < 2 {
+            continue;
+        }
+        let label = match (items.len() > 1, one_file) {
+            (false, _) => "PDF".to_string(),
+            (true, true) => t!("PDF (tek dosya)").to_string(),
+            (true, false) => t!("PDF (her resim ayrı)").to_string(),
+        };
+        let items = items.to_vec();
+        rows.push(Item::action(label, icon(L::FileText), move |window, cx| {
+            if shift_down() {
+                crate::convert_documents::pictures_pdf_options_dialog(items.clone(), one_file, window, cx);
+            } else {
+                crate::convert_documents::convert_pictures_to_pdf(cx, items.clone(), rf_convert::PictureOptions::default(), one_file);
+            }
+        }));
+    }
+    rows
+}
+
+/// The pages of PDFs as pictures, one file a page (Shift+click: the resolution first).
+fn pdf_pages_menu(items: &[PathBuf]) -> Vec<Item> {
+    let mut rows: Vec<Item> = crate::convert_documents::PAGE_FORMATS
+        .iter()
+        .map(|&format| {
+            let items = items.to_vec();
+            Item::action(t!("{format} (her sayfa ayrı)").replace("{format}", format.label()), icon(L::FileImage), move |window, cx| {
+                if shift_down() {
+                    crate::convert_documents::pdf_pages_options_dialog(items.clone(), format, window, cx);
+                } else {
+                    crate::convert_documents::convert_pdf_pages(cx, items.clone(), format, rf_convert::PictureOptions::default(), 150);
+                }
+            })
+        })
+        .collect();
+    rows.push(Item::Separator);
+    rows.push(Item::action(t!("Shift+tık: seçenekler"), MenuIcon::None, |_, _| {}).enabled(false));
+    rows
 }
 
 fn archive_convert_menu(items: &[PathBuf], targets: &[rf_archive::Format]) -> Vec<Item> {
