@@ -1451,11 +1451,15 @@ impl Engine {
         lap.mark(&mut self.turns, 1);
         let waited = self.pump();
         lap.mark(&mut self.turns, 2);
-        while let Ok(c) = self.rx.try_recv() {
-            self.command(c);
-        }
-        if self.reveal_until.is_some() {
-            return true;
+        // (only the Windows 10 capture can be asked mid-turn to show itself for a snip: the other modes take commands at the turn's
+        // start as before)
+        if self.mode == CaptureMode::Affinity {
+            while let Ok(c) = self.rx.try_recv() {
+                self.command(c);
+            }
+            if self.reveal_until.is_some() {
+                return true;
+            }
         }
         // The window may have moved while we waited for the frame. A covered window that moved is in view (its owner moved it) and so
         // active now, while its monitor's capture may still be parked: it is resumed before anything is drawn from it, and the turn does
