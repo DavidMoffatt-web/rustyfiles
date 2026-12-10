@@ -681,10 +681,27 @@ pub mod fileops {
         anyhow::bail!("not implemented on Linux yet")
     }
     pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-        if to.exists() {
-            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "destination exists"));
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let src = CString::new(from.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "source path contains NUL byte"))?;
+        let dst = CString::new(to.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "destination path contains NUL byte"))?;
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                src.as_ptr(),
+                libc::AT_FDCWD,
+                dst.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
         }
-        std::fs::rename(from, to)
     }
     pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         let base = if ext.is_empty() { stem.to_string() } else { format!("{stem}.{ext}") };
