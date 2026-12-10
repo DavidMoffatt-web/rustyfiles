@@ -173,7 +173,10 @@ pub fn save_shortcut(path: &std::path::Path, d: &rf_win::shortcut::Details) -> R
     });
     match rf_elevate::win::call(&req) {
         Ok(ans) if ans == "ok" => {
-            rf_win::shell::notify_updated(path);
+            // (the folder that holds it: `notify_updated` tells a folder's contents changed)
+            if let Some(dir) = path.parent() {
+                rf_win::shell::notify_updated(dir);
+            }
             Ok(())
         }
         Ok(ans) if ans.starts_with("err ") => {
