@@ -2232,6 +2232,9 @@ impl FolderView {
     fn load(&mut self, cx: &mut Context<Self>) {
         // (another listing: a click made before it is not the first click of a double click in it)
         self.load_serial += 1;
+        // an item's tip is about an item of the folder that goes: it went only when the pointer moved, so after the mouse's Back
+        // button it stayed on the screen over the other folder (Discord, 2026-12-10)
+        crate::hover_tip::dismiss(cx);
         // every folder landed on (navigating, Back/Forward, a refresh) is remembered for the palette's folder search
         crate::folder_history::record(self.location());
         self.apply_folder_layout(cx);
