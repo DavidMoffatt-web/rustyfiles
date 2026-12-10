@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
-use gpui::{App, SharedString, Window};
+use gpui_kit::gpui::{App, SharedString, Window};
 use gpui_kit::assets::IconName as L;
 use rf_convert::video::{self, VideoJob, VideoOptions, VideoQuality, VideoTarget};
 
@@ -188,7 +188,7 @@ fn label(target: VideoTarget) -> String {
 fn target_icon(target: VideoTarget) -> MenuIcon {
     MenuIcon::Lucide(match target {
         VideoTarget::Mp4H264 | VideoTarget::Mp4Hevc => L::FileVideoCamera,
-        VideoTarget::M4a | VideoTarget::Mp3 | VideoTarget::Wav => L::FileAudio,
+        VideoTarget::M4a | VideoTarget::Mp3 | VideoTarget::Wav => L::FileMusic,
         VideoTarget::Gif | VideoTarget::FramePng | VideoTarget::FrameJpeg => L::FileImage,
     })
 }
