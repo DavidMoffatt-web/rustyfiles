@@ -374,7 +374,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             General,
             dock,
             L::PanelLeft,
-            t!("Çalışmayan sabit uygulamalar solda"),
+            if crate::settings::dock_on_right() { t!("Çalışmayan sabit uygulamalar üstte") } else { t!("Çalışmayan sabit uygulamalar solda") },
             Some(t!("Sabitlenmiş ama açık olmayan uygulamalar sol adada başlatıcı olarak durur; ortadaki adada yalnızca çalışan uygulamalar olur.")),
             Control::Switch(|s| s.dock_pins_left, |s, v| s.dock_pins_left = v),
         ),

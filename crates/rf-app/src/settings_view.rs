@@ -1057,7 +1057,7 @@ fn toolbar_icon_of(key: &str) -> L {
 
 pub(crate) fn section(p: &Palette, title: &str) -> AnyElement {
     // (the sub-page's own title says it already)
-    if CURRENT_PART.with(|c| c.get()).is_some_and(|sub| heading_repeats(title, crate::i18n::t(nav::info(sub).name))) {
+    if CURRENT_PART.with(|c| c.get()).is_some_and(|sub| heading_repeats(title, crate::i18n::t(nav::info(sub).shown_name()))) {
         return div().into_any_element();
     }
     div().pt_5().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.to_string()).into_any_element()
@@ -1191,7 +1191,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 if nav::up(at).is_some() {
                     path = Some(path_row(p, at.cat, cat_name));
                 }
-                let name = crate::i18n::t(info.name);
+                let name = crate::i18n::t(info.shown_name());
                 let title = if experimental_sub(sub) { format!("{name} ({})", t!("deneysel")) } else { name.to_string() };
                 let mut body = build_sub(sub, p, &s, cx);
                 body.extend(related_rows(p, sub));
@@ -1358,7 +1358,7 @@ fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
 fn path_text(sub: Sub) -> String {
     let info = nav::info(sub);
     let cat = nav::CATS.iter().find(|c| c.0 == info.cat).map(|c| crate::i18n::t(c.2)).unwrap_or_default();
-    if nav::subs(info.cat).len() > 1 { format!("{cat} › {}", crate::i18n::t(info.name)) } else { cat.to_string() }
+    if nav::subs(info.cat).len() > 1 { format!("{cat} › {}", crate::i18n::t(info.shown_name())) } else { cat.to_string() }
 }
 
 /// The path above a sub-page's title: its category's name, a click away from the category's cards.
@@ -1383,7 +1383,7 @@ fn path_row(p: &Palette, cat: Cat, cat_name: &str) -> AnyElement {
 /// A sub-page's card in its category: icon, name, one line on what is in it; a click opens it.
 fn sub_card(p: &Palette, i: usize, info: &'static nav::SubInfo) -> AnyElement {
     let sub = info.sub;
-    let name = crate::i18n::t(info.name);
+    let name = crate::i18n::t(info.shown_name());
     let title = if experimental_sub(sub) { format!("{name} ({})", t!("deneysel")) } else { name.to_string() };
     shell(p)
         .id(("settings-sub", i))
