@@ -2993,7 +2993,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Kanallar", "Channels"),
     ("Stereo", "Stereo"),
     ("Mono", "Mono"),
-    ("Bit derinliği", "Bit depth"),
     ("Etiketler (ad, sanatçı, kapak)", "Tags (title, artist, cover)"),
     ("Koru", "Keep"),
 ];
