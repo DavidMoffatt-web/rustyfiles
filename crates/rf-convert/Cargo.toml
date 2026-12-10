@@ -12,6 +12,12 @@ image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ic
 rf-jxl = { path = "../rf-jxl" }
 # (Markdown as GitHub writes it, for the text conversions; already in the tree through gpui-component)
 markdown = "1.0.0"
+# (the document family: DOCX, EPUB and ODT are ZIP files of XML, the PDF writer cuts fonts down and deflates streams; all four are
+# already in the tree through other crates)
+zip.workspace = true
+roxmltree = "0.20"
+flate2.workspace = true
+ttf-parser = "0.25"
 
 [dev-dependencies]
 # (the reference decoder for our own JPEG XL files, as in rf-jxl's tests)
