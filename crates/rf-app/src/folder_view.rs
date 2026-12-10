@@ -1803,7 +1803,7 @@ impl FolderView {
                         MouseButton::Right,
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| this.on_row_right_down(vi, None, window, cx)),
                     )
-                    .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
                     .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, is_dir, &p, Some(cx.entity().downgrade())))
                     .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                         this.item_hover(vi, *on, window, cx);
@@ -5202,7 +5202,7 @@ impl FolderView {
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, Some(ev.position), window, cx)),
             )
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
             .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
             // Settings → "Select files and folders on hover"; in a sliced row the tile's fill follows the whole tile.
             .on_hover(cx.listener(move |this, on: &bool, window, cx| {
@@ -6638,7 +6638,10 @@ impl FolderView {
                 }
                 Some(h) => {
                     let changed = ring.hot != h;
-                    ring.hot = h;
+                    if changed {
+                        ring.hot = h;
+                        ring.hot_since = Instant::now();
+                    }
                     // a format: a copy is made; the middle: nothing happens
                     gpui_windows::dnd_hint::set(if h.is_some() { gpui_windows::dnd_hint::COPY } else { gpui_windows::dnd_hint::NONE });
                     return (true, changed, None);
@@ -6677,7 +6680,7 @@ impl FolderView {
         if targets.is_empty() {
             return;
         }
-        r.show(cr::Ring { center, targets, hot: None, serial, opened: Instant::now() }, paths.len());
+        r.show(cr::Ring::new(center, targets, serial, cr::Mode::Drag));
         gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::NONE);
         cx.notify();
         // (Esc, or the drag left the window: no drop comes, the drag events stop)
@@ -6705,16 +6708,44 @@ impl FolderView {
         .detach();
     }
 
-    /// The files let go on the open ring: the chip under the pointer converts them; in the middle nothing happens.
+    /// The files let go on the open ring (or a click on it): the slice under the pointer converts them, or opens its settings when it
+    /// was held (`convert_ring::HOLD_MS`); in the hole or away from the ring nothing happens.
     fn ring_drop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drag_edge = None;
         let Some(ring) = self.ring.end() else { return };
         cx.notify();
+        let options = ring.options_armed();
         if let Some(t) = ring.hot.and_then(|i| ring.targets.get(i)) {
             let run = t.run.clone();
             // (after this listener: the work may reach back into this view)
-            window.defer(cx, move |window, cx| run(window, cx));
+            window.defer(cx, move |window, cx| {
+                if options {
+                    crate::ctx_menu::with_options(|| run(window, cx));
+                } else {
+                    run(window, cx);
+                }
+            });
         }
+    }
+
+    /// A middle click on a file opens the convert ring around the pointer for it, or for the selection when the file is part of it
+    /// (the user, 2026-12-10: "mouse orta tık mı yapsak?"). `at` in window coordinates. False when the converter has nothing for them.
+    fn open_ring_by_click(&mut self, ei: u32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        use crate::convert_ring as cr;
+        let menu = &cx.global::<crate::settings::Settings>().menu;
+        if !(menu.convert && menu.convert_ring) || self.ring.open.is_some() {
+            return false;
+        }
+        let paths = if self.selected.contains(&ei) { self.selection_paths() } else { self.path_of(ei).into_iter().collect() };
+        let mut targets = cr::targets_of(crate::ctx_menu::convert_rows(&paths).unwrap_or_default());
+        targets.truncate(cr::MAX_TARGETS);
+        if targets.is_empty() {
+            return false;
+        }
+        self.ring.serial += 1;
+        self.ring.show(cr::Ring::new(at - self.content_origin, targets, self.ring.serial, cr::Mode::Click));
+        cx.notify();
+        true
     }
 
     fn drag_near_edge(&mut self, speed: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -6783,7 +6814,7 @@ impl FolderView {
     /// A wheel click on a folder opens it in a new tab, in front or behind as Settings › "Always switch to a newly opened tab" says;
     /// with Shift held, the other way this once, as in browsers: a key that turns the choice
     /// round for one click.
-    fn middle_open(&mut self, vi: usize, shift: bool, cx: &mut Context<Self>) {
+    fn middle_open(&mut self, vi: usize, shift: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(&ei) = self.visible.get(vi) else { return };
         let Some(p) = self.path_of(ei) else { return };
         let front = cx.global::<crate::settings::Settings>().focus_new_tab != shift;
@@ -6801,6 +6832,9 @@ impl FolderView {
                 }
             })
             .detach();
+        } else if self.open_ring_by_click(ei, at, cx) {
+            // a file: its convert ring (the wheel's own auto-scroll is not started under it)
+            cx.stop_propagation();
         }
     }
 
@@ -7877,7 +7911,7 @@ impl FolderView {
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, Some(ev.position), window, cx)),
                 )
                 .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
                 .child(
                     h_flex()
                         .map(|d| match name_w {
@@ -8383,13 +8417,43 @@ impl FolderView {
                     .children(photo_pill)
                     // the convert ring, over the list: it takes the drop (a folder's row under it must not), see `ring_drag_move`
                     .children(self.ring.open.as_ref().map(|r| {
+                        // (the arrow turns, a held slice arms: drawn again every frame while it is open)
+                        if crate::settings::animations() {
+                            window.request_animation_frame();
+                        }
+                        let click = r.mode == crate::convert_ring::Mode::Click;
                         div()
                             .id("convert-ring")
                             .absolute()
                             .inset_0()
                             .occlude()
                             .on_drop(cx.listener(|this, _: &ExternalPaths, window, cx| this.ring_drop(window, cx)))
-                            .child(r.render(p, self.ring.count))
+                            .when(click, |d| {
+                                d.on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                                    let origin = this.content_origin;
+                                    if let Some(ring) = this.ring.open.as_mut() {
+                                        let at = ev.position - origin - ring.center;
+                                        if ring.point_at(f32::from(at.x), f32::from(at.y)) {
+                                            cx.notify();
+                                        }
+                                    }
+                                }))
+                                // a click on a slice chooses it (held: its settings); anywhere else puts the ring away
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.ring_drop(window, cx);
+                                }))
+                                .on_mouse_down(MouseButton::Middle, cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.ring_drop(window, cx);
+                                }))
+                                .on_mouse_down(MouseButton::Right, cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.ring.end();
+                                    cx.notify();
+                                }))
+                            })
+                            .child(r.render(p))
                     }))
                     // last child: painted over the list, so its clicks and drags come first. Shown
                     // while scrolling and fading out after, like File Explorer's on Windows 11,

@@ -1820,8 +1820,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(
         p,
         L::Replace,
-        t!("Sürüklerken dönüştürme halkası"),
-        Some(t!("Dosyaları sürüklerken geldikleri klasörde bir an durunca biçimler imlecin çevresinde açılır; birinin üstüne bırakınca o biçime dönüşürler.")),
+        t!("Dönüştürme halkası"),
+        Some(t!("Bir dosyaya orta tıklayınca ya da dosyaları sürüklerken geldikleri klasörde bir an durunca biçimler imlecin çevresinde açılır. Bir biçimde uzun durunca dönüştürme ayarları açılır.")),
         sw("convert-ring", p, s.menu.convert_ring, |s, v| s.menu.convert_ring = v),
     ));
     v.push(card(

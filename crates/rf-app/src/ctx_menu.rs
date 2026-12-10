@@ -2739,7 +2739,21 @@ fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
 
 pub(crate) fn shift_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
-    unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
+    WITH_OPTIONS.with(|w| w.get()) || unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
+}
+
+thread_local! {
+    /// Set while [`with_options`] runs a row: the row takes it as Shift held.
+    static WITH_OPTIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs a menu row as a Shift+click does: a convert row opens its settings dialog instead of converting at once. The convert ring
+/// uses it for a slice that was held (`convert_ring::HOLD_MS`).
+pub(crate) fn with_options<R>(f: impl FnOnce() -> R) -> R {
+    WITH_OPTIONS.with(|w| w.set(true));
+    let r = f();
+    WITH_OPTIONS.with(|w| w.set(false));
+    r
 }
 
 impl FolderView {
