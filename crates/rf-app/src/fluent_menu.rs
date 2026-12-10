@@ -238,8 +238,6 @@ pub struct MenuView {
     /// Rows held back until their lazy items arrive (`hold_back`): added at the end, after a line, only when something came.
     held: std::collections::HashMap<&'static str, Item>,
     hover_gen: u64,
-    /// The highlight was last moved by the pointer: the capsule goes there at once (`capsule_top`); the keys' moves glide.
-    by_pointer: bool,
     focus: FocusHandle,
     /// Set when the levels live in their own Acrylic popup windows.
     popup: Option<PopupState>,
@@ -372,7 +370,6 @@ fn show_ex(
         pending: Default::default(),
         held: Default::default(),
         hover_gen: 0,
-        by_pointer: false,
         focus: cx.focus_handle(),
         popup: None,
         liquid,
@@ -1078,7 +1075,6 @@ impl MenuView {
 
     fn hover_row(&mut self, level: usize, ix: usize, is_sub: bool, cx: &mut Context<Self>) {
         self.hl = Some((level, ix));
-        self.by_pointer = true;
         self.hover_gen += 1;
         let gen_ = self.hover_gen;
         // already showing exactly this: nothing to schedule
@@ -1128,7 +1124,6 @@ impl MenuView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.by_pointer = false;
         let key = ev.keystroke.key.as_str();
         match key {
             "escape" => close(window, cx),
@@ -1275,13 +1270,6 @@ impl MenuView {
         let to = liquid::highlight_top(row_top, m);
         let mut all = self.glides.borrow_mut();
         let g = all.entry(key).or_insert_with(|| Glide::at(to));
-        // Under the pointer the capsule is where the pointer is, as in Windows' and Files' menus: a glide of 120 ms started again at
-        // every row behind a moving pointer trailed two or three rows (Discord, 2026-12-10, a video of the desktop's View submenu).
-        // The keys' moves still glide.
-        if self.by_pointer {
-            g.jump(to);
-            return Some(to);
-        }
         Some(g.aim(to, Instant::now(), crate::settings::animations()))
     }
 
