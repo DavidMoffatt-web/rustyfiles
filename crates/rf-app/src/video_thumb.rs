@@ -70,6 +70,24 @@ pub fn handles(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| rustdecoder::container::EXTENSIONS.iter().any(|k| e.eq_ignore_ascii_case(k)))
 }
 
+/// [`handles`], and for `.ts` and `.mts`, which are TypeScript sources at least as often as MPEG transport streams, the file's first
+/// bytes must show the stream's packet sync (DirectLook's `is_transport_stream`): a folder of TypeScript code starts no helper. Reads
+/// the file's head, so only from a worker.
+pub fn is_video_file(path: &Path) -> bool {
+    if !handles(path) {
+        return false;
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if ext != "ts" && ext != "mts" {
+        return true;
+    }
+    use std::io::Read;
+    let mut head = [0u8; 600];
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let n = f.read(&mut head).unwrap_or(0);
+    crate::look::viewers::video::is_transport_stream(&head[..n])
+}
+
 fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.to_string())
 }
@@ -398,7 +416,7 @@ pub fn register() {
 /// The video's first picture as a thumbnail, its long side at most `size`; `None` when this is not for the file (see the notes above).
 /// Called from the thumbnail workers, never from the interface thread; it waits for a helper's turn and its answer, at most `LIMIT` each.
 pub fn thumbnail(path: &Path, size: u32) -> Option<Bgra> {
-    if !handles(path) {
+    if !is_video_file(path) {
         // (before the pool exists: no helper is ever started for another kind of file)
         return None;
     }
@@ -410,6 +428,24 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Bgra> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typescript_file_is_not_sent_to_the_video_helper() {
+        let dir = std::env::temp_dir().join(format!("rf-ts-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let code = dir.join("app.ts");
+        std::fs::write(&code, b"export const answer: number = 42;\n").unwrap();
+        let stream = dir.join("clip.ts");
+        let mut packets = vec![0u8; 188 * 3];
+        for k in 0..3 {
+            packets[k * 188] = 0x47;
+        }
+        std::fs::write(&stream, &packets).unwrap();
+        assert!(!is_video_file(&code), "TypeScript source");
+        assert!(is_video_file(&stream), "MPEG transport stream");
+        assert!(is_video_file(Path::new(r"C:\nowhere\clip.mp4")), "other containers by their extension only");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{channel, Sender};
     use std::sync::Arc;
